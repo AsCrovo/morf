@@ -800,19 +800,18 @@ impl MorfService {
         let mut warnings: Vec<String> = Vec::new();
         if preset.category == "concat" {
             warnings.push(
-                "Concatenation requires inputs with matching codec parameters and formats.".to_string(),
+                "无损拼接要求所有输入片段具有相同的编码参数与封装格式。".to_string(),
             );
         }
         if jobs.iter().any(|job| matches!(job.risk_level, RiskLevel::Destructive)) {
             warnings.push(
-                "This preset drops streams (-an / -vn / -sn). Review the command before running."
-                    .to_string(),
+                "该预设会移除部分轨道（-an / -vn / -sn），建议执行前核对命令预览。".to_string(),
             );
         }
         let plan = ExecutionPlan {
             mode: preset.mode,
             summary: format!(
-                "Preset \"{}\" will process {} file(s) into {} job(s).",
+                "将使用预设「{}」处理 {} 个文件，共生成 {} 个任务。",
                 preset.name,
                 resolved_inputs.len(),
                 jobs.len()
@@ -1589,7 +1588,8 @@ mod tests {
         let plan = plan_result.into_result().unwrap();
         assert_eq!(plan.jobs.len(), 1);
         assert_eq!(plan.jobs[0].output_file_name, "clip_editing.mp4");
-        assert!(plan.summary.contains("Preset"));
+        assert!(plan.summary.contains("预设"));
+        assert!(plan.summary.contains("剪辑兼容 H.264 MP4"));
     }
 
     #[test]

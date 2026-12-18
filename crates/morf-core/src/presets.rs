@@ -65,8 +65,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "editing-mp4-h264".to_string(),
-            name: "Editing-compatible H.264 MP4".to_string(),
-            description: "Transcode to 8-bit yuv420p H.264 + AAC MP4 with faststart for smooth editing in NLEs and browsers.".to_string(),
+            name: "剪辑兼容 H.264 MP4".to_string(),
+            description: "转码为 8-bit yuv420p H.264 + AAC 音频并写入 faststart，兼容 Premiere / 达芬奇等非编软件与浏览器流畅播放。".to_string(),
             category: "transcode".to_string(),
             mode: PlanMode::PerFile,
             output_ext: "mp4".to_string(),
@@ -86,15 +86,15 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![
-                param_number("crf", "CRF quality (lower = better)", 20.0, Some(0.0), Some(51.0)),
-                param_select("audioBitrate", "Audio bitrate", "192k", &["128k", "192k", "256k", "320k"]),
+                param_number("crf", "CRF 画质系数（数值越小画质越高）", 20.0, Some(0.0), Some(51.0)),
+                param_select("audioBitrate", "音频码率", "192k", &["128k", "192k", "256k", "320k"]),
             ],
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "hardware-accelerated-compression".to_string(),
-            name: "Hardware-accelerated compression".to_string(),
-            description: "Compress video with a verified hardware encoder. Uses AMD AMF constant-QP rate control (-rc cqp -qp_i/-qp_p -quality balanced); pick an AMF encoder (h264_amf / hevc_amf / av1_amf) verified on this host.".to_string(),
+            name: "硬件加速高画质压缩".to_string(),
+            description: "调用已验证的本机硬件编码器压缩视频体积，采用 AMD AMF 恒定 QP 控码（-rc cqp -qp_i/-qp_p -quality balanced），可选 h264_amf / hevc_amf / av1_amf。".to_string(),
             category: "compress".to_string(),
             mode: PlanMode::PerFile,
             output_ext: "mp4".to_string(),
@@ -111,15 +111,15 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![
-                param_select("videoEncoder", "Hardware video encoder", "h264_amf", &["h264_amf", "hevc_amf", "av1_amf"]),
-                param_number("qp", "Constant QP", 22.0, Some(0.0), Some(51.0)),
+                param_select("videoEncoder", "硬件视频编码器", "h264_amf", &["h264_amf", "hevc_amf", "av1_amf"]),
+                param_number("qp", "恒定 QP 值（数值越小画质越高）", 22.0, Some(0.0), Some(51.0)),
             ],
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "lossless-trim".to_string(),
-            name: "Lossless trim".to_string(),
-            description: "Trim a clip without re-encoding using stream copy. Times are FFmpeg timestamps (HH:MM:SS.mmm or seconds).".to_string(),
+            name: "无损区间裁剪".to_string(),
+            description: "通过流拷贝无重编码截取指定片段，秒级完成且零画质损失；时间支持 HH:MM:SS.mmm 或秒数。".to_string(),
             category: "trim".to_string(),
             mode: PlanMode::PerFile,
             output_ext: "mp4".to_string(),
@@ -133,15 +133,15 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![
-                param_string("start", "Start time", "00:00:00"),
-                param_string("end", "End time", "00:00:05"),
+                param_string("start", "开始时间", "00:00:00"),
+                param_string("end", "结束时间", "00:00:05"),
             ],
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "extract-audio".to_string(),
-            name: "Extract audio".to_string(),
-            description: "Extract the first audio stream to AAC (m4a), FLAC, or MP3. Keep the container and codec parameters matched (aac/m4a, flac/flac, libmp3lame/mp3).".to_string(),
+            name: "提取纯净音轨".to_string(),
+            description: "提取首个音频流并导出为 M4A（AAC）、FLAC 或 MP3；请保持容器与编码器匹配（m4a/aac、flac/flac、mp3/libmp3lame）。".to_string(),
             category: "audio".to_string(),
             mode: PlanMode::PerFile,
             output_ext: "{{container}}".to_string(),
@@ -156,16 +156,16 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![
-                param_select("container", "Audio container", "m4a", &["m4a", "flac", "mp3"]),
-                param_select("codec", "Audio codec", "aac", &["aac", "flac", "libmp3lame"]),
-                param_string("audioOptions", "Extra encoder options", "-b:a 192k"),
+                param_select("container", "输出音频格式", "m4a", &["m4a", "flac", "mp3"]),
+                param_select("codec", "音频编码器", "aac", &["aac", "flac", "libmp3lame"]),
+                param_string("audioOptions", "额外编码参数", "-b:a 192k"),
             ],
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "extract-subtitles-srt".to_string(),
-            name: "Extract embedded subtitles to SRT".to_string(),
-            description: "Extract a text-based embedded subtitle stream to an .srt file. Image-based subtitles (PGS / DVD / DVB) are not supported by SRT.".to_string(),
+            name: "提取内嵌字幕为 SRT".to_string(),
+            description: "将视频容器中的文本型内嵌字幕流无损提取为 .srt 文件（不支持 PGS / DVD / DVB 图形字幕）。".to_string(),
             category: "subtitles".to_string(),
             mode: PlanMode::PerFile,
             output_ext: "srt".to_string(),
@@ -176,13 +176,13 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "-c:s", "srt",
                 "{{OUTPUT}}",
             ]),
-            parameters: vec![param_number("subtitleStream", "Subtitle stream index", 0.0, Some(0.0), None)],
+            parameters: vec![param_number("subtitleStream", "字幕流序号（从 0 开始）", 0.0, Some(0.0), None)],
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "burn-external-subtitles".to_string(),
-            name: "Burn external subtitle file".to_string(),
-            description: "Hard-burn an external subtitle file (input 0 = video, input 1 = .srt/.ass subtitle) into a re-encoded H.264 MP4.".to_string(),
+            name: "烧录外挂字幕".to_string(),
+            description: "将外挂字幕硬烧进视频画面并导出为 H.264 MP4（第 1 个输入为视频，第 2 个输入为 .srt/.ass 字幕文件）。".to_string(),
             category: "subtitles".to_string(),
             mode: PlanMode::MergeAll,
             output_ext: "mp4".to_string(),
@@ -201,13 +201,13 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "-movflags", "+faststart",
                 "{{OUTPUT}}",
             ]),
-            parameters: vec![param_number("crf", "CRF quality", 20.0, Some(0.0), Some(51.0))],
+            parameters: vec![param_number("crf", "CRF 画质系数", 20.0, Some(0.0), Some(51.0))],
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "palette-gif".to_string(),
-            name: "High-quality palette GIF".to_string(),
-            description: "Render a GIF with a generated color palette (palettegen / paletteuse) for far better quality than a naive conversion.".to_string(),
+            name: "高画质调色板 GIF".to_string(),
+            description: "采用 palettegen / paletteuse 双通道调色板生成高色彩保真、低噪点的 GIF 动图。".to_string(),
             category: "gif".to_string(),
             mode: PlanMode::PerFile,
             output_ext: "gif".to_string(),
@@ -219,15 +219,15 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![
-                param_number("fps", "Frame rate", 15.0, Some(1.0), Some(60.0)),
-                param_number("width", "Width in pixels", 480.0, Some(16.0), Some(1920.0)),
+                param_number("fps", "帧率（FPS）", 15.0, Some(1.0), Some(60.0)),
+                param_number("width", "输出宽度（像素）", 480.0, Some(16.0), Some(1920.0)),
             ],
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "batch-image-convert".to_string(),
-            name: "Batch image conversion (WebP / AVIF / PNG)".to_string(),
-            description: "Convert images one frame at a time. Choose a matching format and codec: webp/libwebp, avif/libsvtav1 or libaom-av1, png/png.".to_string(),
+            name: "图片批量格式转换（WebP / AVIF / PNG）".to_string(),
+            description: "单帧批量转换图片格式；请保持输出格式与编码器匹配（webp/libwebp、avif/libsvtav1 或 libaom-av1、png/png）。".to_string(),
             category: "image".to_string(),
             mode: PlanMode::PerFile,
             output_ext: "{{format}}".to_string(),
@@ -240,16 +240,16 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![
-                param_select("format", "Output image format", "webp", &["webp", "avif", "png"]),
-                param_select("codec", "Image codec", "libwebp", &["libwebp", "libaom-av1", "libsvtav1", "png"]),
-                param_string("encoderOptions", "Encoder options", "-quality 85"),
+                param_select("format", "输出图片格式", "webp", &["webp", "avif", "png"]),
+                param_select("codec", "图片编码器", "libwebp", &["libwebp", "libaom-av1", "libsvtav1", "png"]),
+                param_string("encoderOptions", "编码器参数", "-quality 85"),
             ],
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "sync-speed-adjust".to_string(),
-            name: "Synchronized video + audio speed adjustment".to_string(),
-            description: "Change playback speed while keeping audio and video in sync: video setpts paired with a chained atempo filter. Each atempo stage must stay within 0.5..2.0 (e.g. 4x -> atempo=2.0,atempo=2.0; 0.25x -> atempo=0.5,atempo=0.5). Default is 1.5x.".to_string(),
+            name: "音视频同步倍速调整".to_string(),
+            description: "同步调整画面与声音播放速度（setpts 联动 atempo）；单级 atempo 范围为 0.5–2.0（例如 4 倍速填 atempo=2.0,atempo=2.0），默认 1.5 倍速。".to_string(),
             category: "speed".to_string(),
             mode: PlanMode::PerFile,
             output_ext: "mp4".to_string(),
@@ -268,16 +268,16 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![
-                param_string("setptsExpr", "Video setpts expression", "0.666667*PTS"),
-                param_string("atempoFilter", "Audio atempo chain", "atempo=1.5"),
-                param_number("crf", "CRF quality", 22.0, Some(0.0), Some(51.0)),
+                param_string("setptsExpr", "视频 setpts 表达式", "0.666667*PTS"),
+                param_string("atempoFilter", "音频 atempo 滤镜链", "atempo=1.5"),
+                param_number("crf", "CRF 画质系数", 22.0, Some(0.0), Some(51.0)),
             ],
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "lossless-concat".to_string(),
-            name: "Lossless concatenation helper".to_string(),
-            description: "Lossless stream-copy concatenation using the concat demuxer. Provide a concat list file (with `file` entries) as the first input; all parts must share codec parameters.".to_string(),
+            name: "多片段无损拼接".to_string(),
+            description: "使用 concat 分离器无重编码合并多个视频片段；需将包含 file 列表的清单文件作为首个输入，且各片段编码参数须一致。".to_string(),
             category: "concat".to_string(),
             mode: PlanMode::MergeAll,
             output_ext: "mp4".to_string(),
@@ -479,7 +479,7 @@ pub fn render_preset(
                     .collect();
                 jobs.push(JobSpec {
                     id: format!("{}-{index}", preset.id),
-                    title: format!("{}: {}", preset.name, Path::new(input_path)
+                    title: format!("{}：{}", preset.name, Path::new(input_path)
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| input_path.clone())),
@@ -497,7 +497,7 @@ pub fn render_preset(
             let first_stem = stem_of(input_paths.first().map(|s| s.as_str()).unwrap_or("output"));
             jobs.push(JobSpec {
                 id: format!("{}-merged", preset.id),
-                title: format!("{}: {} file(s)", preset.name, input_paths.len()),
+                title: format!("{}：共 {} 个文件", preset.name, input_paths.len()),
                 input_indices: (0..input_paths.len()).collect(),
                 output_file_name: format!("{first_stem}_merged{rendered_suffix}.{rendered_ext}"),
                 output_ext: rendered_ext.clone(),
@@ -584,6 +584,39 @@ mod tests {
         for preset in &presets {
             assert_eq!(preset.version, PRESET_VERSION);
             validate_preset(preset).unwrap();
+        }
+    }
+
+    #[test]
+    fn builtin_presets_are_localized_to_simplified_chinese() {
+        fn has_chinese(text: &str) -> bool {
+            text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
+        }
+        let presets = builtin_presets();
+        assert_eq!(presets.len(), 10);
+        for preset in &presets {
+            validate_preset(preset).unwrap();
+            assert!(
+                has_chinese(&preset.name),
+                "preset {} name is not localized: {}",
+                preset.id,
+                preset.name
+            );
+            assert!(
+                has_chinese(&preset.description),
+                "preset {} description is not localized: {}",
+                preset.id,
+                preset.description
+            );
+            for parameter in &preset.parameters {
+                assert!(
+                    has_chinese(&parameter.label),
+                    "preset {} parameter {} label is not localized: {}",
+                    preset.id,
+                    parameter.key,
+                    parameter.label
+                );
+            }
         }
     }
 
