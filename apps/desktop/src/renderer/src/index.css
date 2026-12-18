@@ -1,41 +1,69 @@
 @import "tailwindcss";
 
-/* Theme custom properties — M2-B will refine visual identity from these tokens. */
-:root {
-  --morf-bg: #0b0d12;
-  --morf-surface: #12151d;
-  --morf-surface-raised: #181c26;
-  --morf-border: #262b38;
-  --morf-text: #e7eaf3;
-  --morf-text-muted: #8b93a7;
-  --morf-accent: #6d8cff;
+/*
+ * Morf Dual-Theme Design Tokens
+ * Dark Studio (default) & Light Daylight
+ */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --morf-bg: #090b10;
+  --morf-surface: #10131b;
+  --morf-surface-raised: #171b26;
+  --morf-surface-recessed: #0c0e14;
+  --morf-surface-hover: #1d2230;
+  --morf-border: #232837;
+  --morf-border-strong: #32394f;
+  --morf-highlight: rgba(255, 255, 255, 0.045);
+
+  --morf-text: #eef1f7;
+  --morf-text-secondary: #b5bdd0;
+  --morf-text-muted: #7c859d;
+
+  --morf-accent: #5e7eff;
+  --morf-accent-hover: #728eff;
+  --morf-accent-soft: rgba(94, 126, 255, 0.14);
   --morf-accent-contrast: #ffffff;
-  --morf-success: #3fb97a;
-  --morf-warning: #e0a23c;
-  --morf-danger: #e56060;
+  --morf-cyan: #38bdf8;
+
+  --morf-success: #31c48d;
+  --morf-warning: #e5a336;
+  --morf-danger: #f05d67;
+
+  --morf-scrim: rgba(4, 6, 11, 0.62);
+  --morf-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.28);
+  --morf-shadow-drawer: -12px 0 40px rgba(0, 0, 0, 0.55);
   --morf-titlebar-height: 40px;
 }
 
 :root[data-theme='light'] {
-  --morf-bg: #f5f6f9;
-  --morf-surface: #ffffff;
-  --morf-surface-raised: #eef1f6;
-  --morf-border: #d4d9e3;
-  --morf-text: #171a21;
-  --morf-text-muted: #5a6377;
-  --morf-accent: #3559d6;
-  --morf-accent-contrast: #ffffff;
-  --morf-success: #1f8f57;
-  --morf-warning: #a8690d;
-  --morf-danger: #c33b3b;
-}
-
-:root[data-theme='dark'] {
-  color-scheme: dark;
-}
-
-:root[data-theme='light'] {
   color-scheme: light;
+  --morf-bg: #f1f3f8;
+  --morf-surface: #ffffff;
+  --morf-surface-raised: #f7f8fc;
+  --morf-surface-recessed: #ebeff6;
+  --morf-surface-hover: #edf1f8;
+  --morf-border: #d9dfe9;
+  --morf-border-strong: #bfc8d8;
+  --morf-highlight: rgba(255, 255, 255, 0.9);
+
+  --morf-text: #111622;
+  --morf-text-secondary: #3b4458;
+  --morf-text-muted: #646f84;
+
+  --morf-accent: #3256e5;
+  --morf-accent-hover: #2847c9;
+  --morf-accent-soft: rgba(50, 86, 229, 0.1);
+  --morf-accent-contrast: #ffffff;
+  --morf-cyan: #0284c7;
+
+  --morf-success: #16804b;
+  --morf-warning: #b45309;
+  --morf-danger: #cc2f3b;
+
+  --morf-scrim: rgba(15, 23, 42, 0.26);
+  --morf-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.03);
+  --morf-shadow-drawer: -12px 0 36px rgba(15, 23, 42, 0.14);
 }
 
 html,
@@ -49,11 +77,37 @@ body {
   background: var(--morf-bg);
   color: var(--morf-text);
   font-family:
+    'Inter',
+    'Segoe UI Variable',
     'Segoe UI',
+    'Microsoft YaHei UI',
     system-ui,
     -apple-system,
     sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   overflow: hidden;
+}
+
+code,
+pre,
+.font-mono {
+  font-family:
+    'JetBrains Mono',
+    'Cascadia Code',
+    Consolas,
+    'Courier New',
+    monospace;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.morf-card {
+  background: var(--morf-surface);
+  border: 1px solid var(--morf-border);
+  box-shadow: var(--morf-shadow-card);
 }
 
 .morf-drag-region {
@@ -64,7 +118,57 @@ body {
   -webkit-app-region: no-drag;
 }
 
+/* Crisp keyboard focus rings */
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--morf-accent);
+  outline-offset: 1px;
+}
+
+/* Subtle custom scrollbars */
 .morf-scroll {
   scrollbar-width: thin;
-  scrollbar-color: var(--morf-border) transparent;
+  scrollbar-color: var(--morf-border-strong) transparent;
+}
+
+.morf-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.morf-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.morf-scroll::-webkit-scrollbar-thumb {
+  background: var(--morf-border-strong);
+  border-radius: 9999px;
+}
+
+.morf-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--morf-text-muted);
+}
+
+/* Animated diagonal stripes for indeterminate progress */
+@keyframes morf-stripe-move {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 24px 0;
+  }
+}
+
+.morf-progress-indeterminate {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--morf-accent) 0px,
+    var(--morf-accent) 6px,
+    color-mix(in srgb, var(--morf-cyan) 75%, transparent) 6px,
+    color-mix(in srgb, var(--morf-cyan) 75%, transparent) 12px
+  );
+  background-size: 24px 24px;
+  animation: morf-stripe-move 0.9s linear infinite;
 }
