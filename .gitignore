@@ -1,0 +1,19 @@
+node_modules/
+dist/
+out/
+coverage/
+.env*
+*.log
+*.tsbuildinfo
+
+# Temporary test media files
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.webm
+*.gif
+*.mp3
+*.flac
+*.wav
+*.exe

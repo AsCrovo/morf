@@ -1,0 +1,22 @@
+{
+  "name": "morf",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Morf — local-first AI media processing workbench and decoupled core engine",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "vitest run",
+    "test:unit": "vitest run --exclude packages/core/test/integration.ffmpeg.test.ts",
+    "test:integration": "vitest run packages/core/test/integration.ffmpeg.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.8.0",
+    "vitest": "^3.0.0"
+  }
+}
