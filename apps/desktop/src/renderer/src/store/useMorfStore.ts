@@ -337,9 +337,9 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
       if (candidates.length === 0) {
         set((state) => ({ media: { ...state.media, probing: false } }));
         if (expanded.data.filePaths.length > 0) {
-          get().pushNotice('info', 'Those files are already in the media pool.');
+          get().pushNotice('info', '所选文件已在媒体池中。');
         } else {
-          get().pushNotice('warning', 'No supported media files were found in the selected paths.');
+          get().pushNotice('warning', '所选路径中未发现受支持的媒体文件。');
         }
         return;
       }
@@ -354,11 +354,11 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         media: {
           files: [...state.media.files, ...added],
           probing: false,
-          error: probed.data.errors.length > 0 ? `${probed.data.errors.length} file(s) failed to probe.` : null,
+          error: probed.data.errors.length > 0 ? `${probed.data.errors.length} 个文件探测失败。` : null,
         },
       }));
       if (probed.data.errors.length > 0) {
-        get().pushNotice('warning', `${probed.data.errors.length} file(s) could not be probed.`);
+        get().pushNotice('warning', `${probed.data.errors.length} 个文件无法探测元数据。`);
       }
     } catch (error) {
       set((state) => ({ media: { ...state.media, probing: false, error: errText(error) } }));
@@ -416,19 +416,21 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     const state = get();
     const userPrompt = state.prompt.userPrompt.trim();
     if (userPrompt.length === 0) {
-      get().pushNotice('warning', 'Describe what you want to do with the selected media first.');
+      get().pushNotice('warning', '请先描述你希望如何处理当前媒体文件。');
       return;
     }
     if (state.media.files.length === 0) {
-      get().pushNotice('warning', 'Add media files to the pool before generating a plan.');
+      get().pushNotice('warning', '请先向媒体池添加需要处理的媒体文件。');
       return;
     }
     if (typeof window === 'undefined' || !window.morf) return;
     set((s) => ({ prompt: { ...s.prompt, isPlanning: true, planError: null } }));
     try {
+      const useHardwareAccel = state.settings.config?.useHardwareAccel;
       const result = await api().plan.generate({
         files: state.media.files,
         userPrompt,
+        ...(useHardwareAccel !== undefined ? { useHardwareAccel } : {}),
       });
       if (!result.ok) {
         set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: result.error.message } }));
@@ -444,6 +446,9 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
           draftArgv: [],
         },
       }));
+      if (get().settings.config?.executionMode === 'auto') {
+        await get().enqueuePlan();
+      }
     } catch (error) {
       set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: errText(error) } }));
     }
@@ -524,7 +529,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     if (typeof window === 'undefined' || !window.morf) return;
     const inputPaths = state.media.files.map((file) => file.path);
     if (inputPaths.length === 0) {
-      get().pushNotice('warning', 'The media pool is empty.');
+      get().pushNotice('warning', '媒体池为空，无法加入任务队列。');
       return;
     }
     set((s) => ({ queue: { ...s.queue, enqueuing: true } }));
@@ -547,7 +552,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
       if (firstId) {
         set((s) => ({ queue: { ...s.queue, selectedJobId: s.queue.selectedJobId ?? firstId } }));
       }
-      get().pushNotice('success', `Queued ${result.data.jobIds.length} job(s).`);
+      get().pushNotice('success', `已将 ${result.data.jobIds.length} 个任务加入队列。`);
     } catch (error) {
       set((s) => ({ queue: { ...s.queue, enqueuing: false } }));
       get().pushNotice('error', errText(error));
@@ -562,7 +567,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
       return;
     }
     if (!result.data.canceled) {
-      get().pushNotice('info', 'Nothing to cancel.');
+      get().pushNotice('info', '当前没有可取消的任务。');
     }
   },
 
@@ -572,7 +577,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     if (!result.ok) {
       get().pushNotice('error', result.error.message);
     } else if (!result.data.retried) {
-      get().pushNotice('info', 'This job cannot be retried right now.');
+      get().pushNotice('info', '该任务当前状态不支持重试。');
     }
   },
 
@@ -609,7 +614,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
 
   repairJob: async (jobId: string) => {
     if (typeof window === 'undefined' || !window.morf) return;
-    get().pushNotice('info', 'Requesting a repair proposal from the active provider…');
+    get().pushNotice('info', '正在向当前 AI Provider 请求命令修复方案…');
     try {
       const result = await api().plan.repair({ jobId });
       if (!result.ok) {
@@ -619,7 +624,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
       const proposal = result.data.proposal;
       get().pushNotice(
         proposal.fallbackToSoftware ? 'warning' : 'info',
-        `Repair proposal: ${proposal.diagnosis || proposal.explanation}`,
+        `修复建议：${proposal.diagnosis || proposal.explanation}`,
       );
     } catch (error) {
       get().pushNotice('error', errText(error));
@@ -782,7 +787,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         return false;
       }
       set((s) => ({ presets: { ...s.presets, presets: result.data, error: null } }));
-      get().pushNotice('success', `Saved preset "${preset.name}".`);
+      get().pushNotice('success', `已保存预设「${preset.name}」。`);
       return true;
     } catch (error) {
       get().pushNotice('error', errText(error));
@@ -836,7 +841,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         return false;
       }
       set((s) => ({ presets: { ...s.presets, presets: result.data.presets } }));
-      get().pushNotice('success', `Imported ${result.data.importedCount} preset(s).`);
+      get().pushNotice('success', `已导入 ${result.data.importedCount} 个预设。`);
       return true;
     } catch (error) {
       get().pushNotice('error', errText(error));
@@ -851,7 +856,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     if (typeof window === 'undefined' || !window.morf) return;
     const inputPaths = state.media.files.map((file) => file.path);
     if (inputPaths.length === 0) {
-      get().pushNotice('warning', 'Add media files before rendering a preset.');
+      get().pushNotice('warning', '请先向媒体池添加媒体文件，再应用预设。');
       return;
     }
     set((s) => ({ prompt: { ...s.prompt, isPlanning: true, planError: null } }));
@@ -949,7 +954,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
           apiKeys: { ...s.settings.apiKeys, [providerId]: result.data.masked },
         },
       }));
-      get().pushNotice('success', 'API key saved (encrypted).');
+      get().pushNotice('success', 'API Key 已加密保存。');
       return true;
     } catch (error) {
       get().pushNotice('error', errText(error));
@@ -971,7 +976,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
           delete next[providerId];
           return { settings: { ...s.settings, apiKeys: next } };
         });
-        get().pushNotice('info', 'API key removed.');
+        get().pushNotice('info', '已删除存储的 API Key。');
       }
       return result.data.removed;
     } catch (error) {
@@ -1058,6 +1063,9 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
   setTheme: (theme: ThemeMode) => {
     set((s) => ({ ui: { ...s.ui, theme } }));
     applyThemeToDocument(theme);
+    if (get().settings.config && typeof window !== 'undefined' && window.morf) {
+      void get().updateSettings({ theme });
+    }
   },
 
   applyTheme: () => {
