@@ -8,15 +8,16 @@
     "node": ">=22"
   },
   "scripts": {
+    "dev:desktop": "pnpm --filter @morf/desktop dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "test:unit": "vitest run --exclude packages/core/test/integration.ffmpeg.test.ts",
-    "test:integration": "vitest run packages/core/test/integration.ffmpeg.test.ts"
+    "test:unit": "vitest run --exclude packages/core/test/integration.ffmpeg.test.ts --exclude apps/desktop/test/integration.queue-ipc.test.ts",
+    "test:integration": "vitest run packages/core/test/integration.ffmpeg.test.ts apps/desktop/test/integration.queue-ipc.test.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "typescript": "^5.8.0",
-    "vitest": "^3.0.0"
+    "vitest": "^3.2.4"
   }
 }

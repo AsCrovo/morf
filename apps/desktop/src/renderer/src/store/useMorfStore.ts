@@ -1,0 +1,1081 @@
+import { create } from 'zustand';
+
+import type {
+  BinaryDiscoveryResult,
+  ConflictPolicy,
+  ExecutionPlan,
+  HardwareCapabilityReport,
+  MediaProbeSummary,
+  PresetTemplate,
+  QueueEvent,
+  QueueJobRecord,
+} from '@morf/core';
+
+import type { AppConfig, SettingsView, ThemeMode } from '../../../shared/channels';
+
+export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
+
+export interface Notice {
+  id: number;
+  tone: NoticeTone;
+  message: string;
+}
+
+export interface JobLogLine {
+  timestamp: string;
+  channel: 'stdout' | 'stderr' | 'info' | 'error';
+  text: string;
+}
+
+export interface ProviderTestResult {
+  providerId: string;
+  reachable: boolean;
+  latencyMs: number;
+  message: string;
+  testedAt: string;
+}
+
+export interface EnvironmentState {
+  binaries: BinaryDiscoveryResult | null;
+  hardware: HardwareCapabilityReport | null;
+  loading: boolean;
+  error: string | null;
+  lastDetectedAt: number | null;
+}
+
+export interface MediaPoolState {
+  files: MediaProbeSummary[];
+  probing: boolean;
+  error: string | null;
+}
+
+export interface PromptState {
+  userPrompt: string;
+  isPlanning: boolean;
+  activePlan: ExecutionPlan | null;
+  planError: string | null;
+  editingCommandJobId: string | null;
+  draftArgv: string[];
+  /** Conflict policy override for the next enqueue. */
+  conflictPolicy: ConflictPolicy | null;
+}
+
+export interface QueueState {
+  jobs: QueueJobRecord[];
+  selectedJobId: string | null;
+  paused: boolean;
+  activeCount: number;
+  enqueuing: boolean;
+  logs: Record<string, JobLogLine[]>;
+}
+
+export interface PresetState {
+  presets: PresetTemplate[];
+  builtinIds: string[];
+  selectedPresetId: string | null;
+  paramValues: Record<string, string | number>;
+  loading: boolean;
+  error: string | null;
+}
+
+export interface SettingsState {
+  loaded: boolean;
+  config: AppConfig | null;
+  apiKeys: Record<string, string | null>;
+  safeStorageAvailable: boolean;
+  saving: boolean;
+  error: string | null;
+  providerTest: ProviderTestResult | null;
+  testingProviderId: string | null;
+  ollamaModels: string[];
+  ollamaModelsLoading: boolean;
+  ollamaError: string | null;
+}
+
+export interface UiState {
+  presetsOpen: boolean;
+  settingsOpen: boolean;
+  logsJobId: string | null;
+  theme: ThemeMode;
+}
+
+export interface MorfStoreState {
+  environment: EnvironmentState;
+  media: MediaPoolState;
+  prompt: PromptState;
+  queue: QueueState;
+  presets: PresetState;
+  settings: SettingsState;
+  ui: UiState;
+  notices: Notice[];
+  bootstrapped: boolean;
+
+  bootstrap: () => Promise<void>;
+  refreshEnvironment: (forceRefresh?: boolean) => Promise<void>;
+
+  addPaths: (paths: string[]) => Promise<void>;
+  pickFiles: () => Promise<void>;
+  pickFolder: () => Promise<void>;
+  removeMedia: (filePath: string) => void;
+  clearMedia: () => void;
+
+  setUserPrompt: (value: string) => void;
+  generatePlan: () => Promise<void>;
+  clearPlan: () => void;
+  startEditCommand: (jobId: string, argv: string[]) => void;
+  updateDraftArgv: (argv: string[]) => void;
+  cancelEditCommand: () => void;
+  applyEditedCommand: (jobId: string) => void;
+  removePlanJob: (jobId: string) => void;
+  setConflictPolicy: (policy: ConflictPolicy | null) => void;
+
+  enqueuePlan: () => Promise<void>;
+  cancelJob: (jobId?: string) => Promise<void>;
+  retryJob: (jobId: string) => Promise<void>;
+  pauseQueue: () => Promise<void>;
+  resumeQueue: () => Promise<void>;
+  clearFinishedJobs: () => Promise<void>;
+  selectJob: (jobId: string | null) => void;
+  repairJob: (jobId: string) => Promise<void>;
+
+  loadPresets: () => Promise<void>;
+  selectPreset: (presetId: string | null) => void;
+  setPresetParam: (key: string, value: string | number) => void;
+  resetPresetParams: (presetId?: string) => void;
+  savePreset: (preset: PresetTemplate) => Promise<boolean>;
+  deletePreset: (id: string) => Promise<boolean>;
+  exportPresets: (ids?: string[]) => Promise<string | null>;
+  importPresets: (json: string) => Promise<boolean>;
+  renderSelectedPreset: () => Promise<void>;
+
+  loadSettings: () => Promise<void>;
+  updateSettings: (patch: Partial<AppConfig>) => Promise<void>;
+  setApiKey: (providerId: string, apiKey: string) => Promise<boolean>;
+  deleteApiKey: (providerId: string) => Promise<boolean>;
+  testProvider: (providerId: string) => Promise<void>;
+  loadOllamaModels: (baseUrl?: string) => Promise<void>;
+
+  setPresetsOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean) => void;
+  openLogs: (jobId: string) => void;
+  closeLogs: () => void;
+  setTheme: (theme: ThemeMode) => void;
+  applyTheme: () => void;
+
+  pushNotice: (tone: NoticeTone, message: string) => void;
+  dismissNotice: (id: number) => void;
+
+  handleQueueEvent: (event: QueueEvent) => void;
+  handleQueueSnapshot: (jobs: QueueJobRecord[], paused: boolean, activeCount: number) => void;
+}
+
+let noticeSequence = 0;
+let queueUnsubscribe: (() => void) | null = null;
+let snapshotUnsubscribe: (() => void) | null = null;
+
+function api(): Window['morf'] {
+  if (typeof window === 'undefined' || !window.morf) {
+    throw new Error('Morf desktop bridge is unavailable. Run inside the Electron app.');
+  }
+  return window.morf;
+}
+
+function errText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function applyThemeToDocument(theme: ThemeMode): 'dark' | 'light' {
+  const resolved: 'dark' | 'light' =
+    theme === 'system'
+      ? typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches
+        ? 'light'
+        : 'dark'
+      : theme;
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset['theme'] = resolved;
+  }
+  return resolved;
+}
+
+export const useMorfStore = create<MorfStoreState>((set, get) => ({
+  environment: {
+    binaries: null,
+    hardware: null,
+    loading: false,
+    error: null,
+    lastDetectedAt: null,
+  },
+  media: { files: [], probing: false, error: null },
+  prompt: {
+    userPrompt: '',
+    isPlanning: false,
+    activePlan: null,
+    planError: null,
+    editingCommandJobId: null,
+    draftArgv: [],
+    conflictPolicy: null,
+  },
+  queue: {
+    jobs: [],
+    selectedJobId: null,
+    paused: false,
+    activeCount: 0,
+    enqueuing: false,
+    logs: {},
+  },
+  presets: {
+    presets: [],
+    builtinIds: [],
+    selectedPresetId: null,
+    paramValues: {},
+    loading: false,
+    error: null,
+  },
+  settings: {
+    loaded: false,
+    config: null,
+    apiKeys: {},
+    safeStorageAvailable: false,
+    saving: false,
+    error: null,
+    providerTest: null,
+    testingProviderId: null,
+    ollamaModels: [],
+    ollamaModelsLoading: false,
+    ollamaError: null,
+  },
+  ui: {
+    presetsOpen: false,
+    settingsOpen: false,
+    logsJobId: null,
+    theme: 'dark',
+  },
+  notices: [],
+  bootstrapped: false,
+
+  /* ---------------------------------------------------------------------- */
+  /* Bootstrap & environment                                                */
+  /* ---------------------------------------------------------------------- */
+
+  bootstrap: async () => {
+    if (get().bootstrapped) return;
+    if (typeof window === 'undefined' || !window.morf) return;
+    set({ bootstrapped: true });
+    const bridge = api();
+
+    if (!queueUnsubscribe) {
+      queueUnsubscribe = bridge.queue.onEvent((event) => {
+        get().handleQueueEvent(event);
+      });
+    }
+    if (!snapshotUnsubscribe) {
+      snapshotUnsubscribe = bridge.queue.onSnapshot((snapshot) => {
+        get().handleQueueSnapshot(snapshot.jobs, snapshot.paused, snapshot.activeCount);
+      });
+    }
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
+        if (get().ui.theme === 'system') get().applyTheme();
+      });
+    }
+
+    await Promise.all([
+      get().refreshEnvironment(false),
+      get().loadSettings(),
+      get().loadPresets(),
+      (async () => {
+        const result = await bridge.queue.snapshot();
+        if (result.ok) {
+          get().handleQueueSnapshot(result.data.jobs, result.data.paused, result.data.activeCount);
+        }
+      })(),
+    ]);
+    get().applyTheme();
+  },
+
+  refreshEnvironment: async (forceRefresh = false) => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    set((state) => ({ environment: { ...state.environment, loading: true, error: null } }));
+    try {
+      const result = await api().env.detect({ forceRefresh });
+      if (!result.ok) {
+        set((state) => ({
+          environment: { ...state.environment, loading: false, error: result.error.message },
+        }));
+        return;
+      }
+      set((state) => ({
+        environment: {
+          binaries: result.data.binaries,
+          hardware: result.data.hardware,
+          loading: false,
+          error: null,
+          lastDetectedAt: Date.now(),
+        },
+      }));
+    } catch (error) {
+      set((state) => ({ environment: { ...state.environment, loading: false, error: errText(error) } }));
+    }
+  },
+
+  /* ---------------------------------------------------------------------- */
+  /* Media pool                                                             */
+  /* ---------------------------------------------------------------------- */
+
+  addPaths: async (paths: string[]) => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    if (paths.length === 0) return;
+    set((state) => ({ media: { ...state.media, probing: true, error: null } }));
+    try {
+      const expanded = await api().media.expandPaths({ paths });
+      if (!expanded.ok) {
+        set((state) => ({ media: { ...state.media, probing: false, error: expanded.error.message } }));
+        return;
+      }
+      const already = new Set(get().media.files.map((file) => file.path.toLowerCase()));
+      const candidates = expanded.data.filePaths.filter((entry) => !already.has(entry.toLowerCase()));
+      if (candidates.length === 0) {
+        set((state) => ({ media: { ...state.media, probing: false } }));
+        if (expanded.data.filePaths.length > 0) {
+          get().pushNotice('info', 'Those files are already in the media pool.');
+        } else {
+          get().pushNotice('warning', 'No supported media files were found in the selected paths.');
+        }
+        return;
+      }
+      const probed = await api().media.probe({ paths: candidates });
+      if (!probed.ok) {
+        set((state) => ({ media: { ...state.media, probing: false, error: probed.error.message } }));
+        return;
+      }
+      const known = new Set(get().media.files.map((file) => file.path.toLowerCase()));
+      const added = probed.data.files.filter((file) => !known.has(file.path.toLowerCase()));
+      set((state) => ({
+        media: {
+          files: [...state.media.files, ...added],
+          probing: false,
+          error: probed.data.errors.length > 0 ? `${probed.data.errors.length} file(s) failed to probe.` : null,
+        },
+      }));
+      if (probed.data.errors.length > 0) {
+        get().pushNotice('warning', `${probed.data.errors.length} file(s) could not be probed.`);
+      }
+    } catch (error) {
+      set((state) => ({ media: { ...state.media, probing: false, error: errText(error) } }));
+    }
+  },
+
+  pickFiles: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    try {
+      const result = await api().shell.pickFiles();
+      if (result.ok && result.data.paths.length > 0) {
+        await get().addPaths(result.data.paths);
+      }
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+    }
+  },
+
+  pickFolder: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    try {
+      const result = await api().shell.pickFolder();
+      if (result.ok && result.data.path) {
+        await get().addPaths([result.data.path]);
+      }
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+    }
+  },
+
+  removeMedia: (filePath: string) => {
+    set((state) => ({
+      media: { ...state.media, files: state.media.files.filter((file) => file.path !== filePath) },
+      // Clear a plan that referenced the removed file so indices stay honest.
+      prompt: { ...state.prompt, activePlan: null, planError: null },
+    }));
+  },
+
+  clearMedia: () => {
+    set((state) => ({
+      media: { ...state.media, files: [], error: null },
+      prompt: { ...state.prompt, activePlan: null, planError: null },
+    }));
+  },
+
+  /* ---------------------------------------------------------------------- */
+  /* Prompt & planning                                                      */
+  /* ---------------------------------------------------------------------- */
+
+  setUserPrompt: (value: string) => {
+    set((state) => ({ prompt: { ...state.prompt, userPrompt: value } }));
+  },
+
+  generatePlan: async () => {
+    const state = get();
+    const userPrompt = state.prompt.userPrompt.trim();
+    if (userPrompt.length === 0) {
+      get().pushNotice('warning', 'Describe what you want to do with the selected media first.');
+      return;
+    }
+    if (state.media.files.length === 0) {
+      get().pushNotice('warning', 'Add media files to the pool before generating a plan.');
+      return;
+    }
+    if (typeof window === 'undefined' || !window.morf) return;
+    set((s) => ({ prompt: { ...s.prompt, isPlanning: true, planError: null } }));
+    try {
+      const result = await api().plan.generate({
+        files: state.media.files,
+        userPrompt,
+      });
+      if (!result.ok) {
+        set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: result.error.message } }));
+        return;
+      }
+      set((s) => ({
+        prompt: {
+          ...s.prompt,
+          isPlanning: false,
+          activePlan: result.data,
+          planError: null,
+          editingCommandJobId: null,
+          draftArgv: [],
+        },
+      }));
+    } catch (error) {
+      set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: errText(error) } }));
+    }
+  },
+
+  clearPlan: () => {
+    set((s) => ({
+      prompt: {
+        ...s.prompt,
+        activePlan: null,
+        planError: null,
+        editingCommandJobId: null,
+        draftArgv: [],
+      },
+    }));
+  },
+
+  startEditCommand: (jobId: string, argv: string[]) => {
+    set((s) => ({
+      prompt: { ...s.prompt, editingCommandJobId: jobId, draftArgv: [...argv] },
+    }));
+  },
+
+  updateDraftArgv: (argv: string[]) => {
+    set((s) => ({ prompt: { ...s.prompt, draftArgv: [...argv] } }));
+  },
+
+  cancelEditCommand: () => {
+    set((s) => ({ prompt: { ...s.prompt, editingCommandJobId: null, draftArgv: [] } }));
+  },
+
+  applyEditedCommand: (jobId: string) => {
+    set((s) => {
+      const plan = s.prompt.activePlan;
+      if (!plan) return {};
+      const nextJobs = plan.jobs.map((job) =>
+        job.id === jobId ? { ...job, argv: [...s.prompt.draftArgv] } : job,
+      );
+      return {
+        prompt: {
+          ...s.prompt,
+          activePlan: { ...plan, jobs: nextJobs },
+          editingCommandJobId: null,
+          draftArgv: [],
+        },
+      };
+    });
+  },
+
+  removePlanJob: (jobId: string) => {
+    set((s) => {
+      const plan = s.prompt.activePlan;
+      if (!plan) return {};
+      // Jobs reference input indices, so removing a job does not invalidate
+      // the remaining plan; keep at least one job in the plan.
+      const nextJobs = plan.jobs.filter((job) => job.id !== jobId);
+      return {
+        prompt: {
+          ...s.prompt,
+          activePlan: nextJobs.length > 0 ? { ...plan, jobs: nextJobs } : null,
+        },
+      };
+    });
+  },
+
+  setConflictPolicy: (policy: ConflictPolicy | null) => {
+    set((s) => ({ prompt: { ...s.prompt, conflictPolicy: policy } }));
+  },
+
+  /* ---------------------------------------------------------------------- */
+  /* Queue                                                                  */
+  /* ---------------------------------------------------------------------- */
+
+  enqueuePlan: async () => {
+    const state = get();
+    const plan = state.prompt.activePlan;
+    if (!plan) return;
+    if (typeof window === 'undefined' || !window.morf) return;
+    const inputPaths = state.media.files.map((file) => file.path);
+    if (inputPaths.length === 0) {
+      get().pushNotice('warning', 'The media pool is empty.');
+      return;
+    }
+    set((s) => ({ queue: { ...s.queue, enqueuing: true } }));
+    try {
+      const result = await api().queue.enqueue({
+        plan,
+        inputPaths,
+        ...(state.prompt.conflictPolicy !== null ? { conflictPolicy: state.prompt.conflictPolicy } : {}),
+      });
+      if (!result.ok) {
+        set((s) => ({ queue: { ...s.queue, enqueuing: false } }));
+        get().pushNotice('error', result.error.message);
+        return;
+      }
+      set((s) => ({
+        queue: { ...s.queue, enqueuing: false },
+        prompt: { ...s.prompt, activePlan: null, planError: null },
+      }));
+      const firstId = result.data.jobIds[0];
+      if (firstId) {
+        set((s) => ({ queue: { ...s.queue, selectedJobId: s.queue.selectedJobId ?? firstId } }));
+      }
+      get().pushNotice('success', `Queued ${result.data.jobIds.length} job(s).`);
+    } catch (error) {
+      set((s) => ({ queue: { ...s.queue, enqueuing: false } }));
+      get().pushNotice('error', errText(error));
+    }
+  },
+
+  cancelJob: async (jobId?: string) => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    const result = await api().queue.cancel(jobId ? { jobId } : {});
+    if (!result.ok) {
+      get().pushNotice('error', result.error.message);
+      return;
+    }
+    if (!result.data.canceled) {
+      get().pushNotice('info', 'Nothing to cancel.');
+    }
+  },
+
+  retryJob: async (jobId: string) => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    const result = await api().queue.retry({ jobId });
+    if (!result.ok) {
+      get().pushNotice('error', result.error.message);
+    } else if (!result.data.retried) {
+      get().pushNotice('info', 'This job cannot be retried right now.');
+    }
+  },
+
+  pauseQueue: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    const result = await api().queue.pause();
+    if (result.ok) {
+      get().handleQueueSnapshot(result.data.jobs, result.data.paused, result.data.activeCount);
+    }
+  },
+
+  resumeQueue: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    const result = await api().queue.resume();
+    if (result.ok) {
+      get().handleQueueSnapshot(result.data.jobs, result.data.paused, result.data.activeCount);
+    }
+  },
+
+  clearFinishedJobs: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    const result = await api().queue.clearFinished();
+    if (!result.ok) {
+      get().pushNotice('warning', result.error.message);
+      return;
+    }
+    get().handleQueueSnapshot(result.data.jobs, result.data.paused, result.data.activeCount);
+    set((s) => ({ queue: { ...s.queue, selectedJobId: null }, ui: { ...s.ui, logsJobId: null } }));
+  },
+
+  selectJob: (jobId: string | null) => {
+    set((s) => ({ queue: { ...s.queue, selectedJobId: jobId } }));
+  },
+
+  repairJob: async (jobId: string) => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    get().pushNotice('info', 'Requesting a repair proposal from the active provider…');
+    try {
+      const result = await api().plan.repair({ jobId });
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return;
+      }
+      const proposal = result.data.proposal;
+      get().pushNotice(
+        proposal.fallbackToSoftware ? 'warning' : 'info',
+        `Repair proposal: ${proposal.diagnosis || proposal.explanation}`,
+      );
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+    }
+  },
+
+  handleQueueEvent: (event: QueueEvent) => {
+    set((state) => {
+      const logs = state.queue.logs[event.jobId] ?? [];
+      const nextLogs = [...logs];
+      const pushLog = (channel: JobLogLine['channel'], text: string): void => {
+        nextLogs.push({ timestamp: event.timestamp, channel, text });
+        if (nextLogs.length > 500) nextLogs.splice(0, nextLogs.length - 500);
+      };
+      if (event.type === 'log') {
+        if (event.lines && event.lines.length > 0) {
+          for (const line of event.lines) pushLog('stdout', line);
+        } else if (event.message) {
+          pushLog('info', event.message);
+        }
+      } else if (event.type === 'error' && event.message) {
+        pushLog('error', event.message);
+      } else if (event.type === 'repair' && event.message) {
+        pushLog('info', event.message);
+      } else if (event.type === 'state' && event.state) {
+        pushLog('info', `State → ${event.state}`);
+      } else if (event.type === 'verification' && event.verification) {
+        pushLog(
+          event.verification.valid ? 'info' : 'error',
+          `Output verification: ${event.verification.valid ? 'valid' : 'failed'} (${event.verification.outputPath})`,
+        );
+      }
+      const jobs = state.queue.jobs.map((record) => {
+        if (record.id !== event.jobId) return record;
+        const next: QueueJobRecord = { ...record };
+        if (event.type === 'state' && event.state) next.state = event.state;
+        if (event.type === 'progress' && event.progress) next.progress = event.progress;
+        if (event.type === 'error' && event.message) next.error = event.message;
+        if (event.type === 'verification' && event.verification) {
+          next.verification = event.verification;
+          next.outputPath = event.verification.outputPath;
+        }
+        return next;
+      });
+      return {
+        queue: {
+          ...state.queue,
+          jobs,
+          logs: { ...state.queue.logs, [event.jobId]: nextLogs },
+        },
+      };
+    });
+  },
+
+  handleQueueSnapshot: (jobs: QueueJobRecord[], paused: boolean, activeCount: number) => {
+    set((state) => {
+      // Merge logs for newly finished jobs from stderrTail so the log drawer
+      // has content even after an app reload, without discarding live logs.
+      const logs = { ...state.queue.logs };
+      for (const job of jobs) {
+        const existing = logs[job.id];
+        if (existing && existing.length > 0) continue;
+        const lines: JobLogLine[] = [];
+        for (const line of job.stderrTail.slice(-200)) {
+          lines.push({ timestamp: new Date().toISOString(), channel: 'stderr', text: line });
+        }
+        if (lines.length > 0) logs[job.id] = lines;
+      }
+      const selectedStillExists =
+        state.queue.selectedJobId === null || jobs.some((job) => job.id === state.queue.selectedJobId);
+      return {
+        queue: {
+          ...state.queue,
+          jobs,
+          paused,
+          activeCount,
+          logs,
+          selectedJobId: selectedStillExists ? state.queue.selectedJobId : (jobs[0]?.id ?? null),
+        },
+      };
+    });
+  },
+
+  /* ---------------------------------------------------------------------- */
+  /* Presets                                                                */
+  /* ---------------------------------------------------------------------- */
+
+  loadPresets: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    set((s) => ({ presets: { ...s.presets, loading: true, error: null } }));
+    try {
+      const [result, builtinResult] = await Promise.all([
+        api().presets.list(),
+        api().presets.builtinIds(),
+      ]);
+      if (!result.ok) {
+        set((s) => ({ presets: { ...s.presets, loading: false, error: result.error.message } }));
+        return;
+      }
+      const builtinIds = builtinResult.ok ? builtinResult.data.ids : [];
+      set((s) => {
+        const selectedStillExists =
+          s.presets.selectedPresetId !== null &&
+          result.data.some((preset) => preset.id === s.presets.selectedPresetId);
+        return {
+          presets: {
+            ...s.presets,
+            presets: result.data,
+            builtinIds,
+            loading: false,
+            error: null,
+            selectedPresetId: selectedStillExists ? s.presets.selectedPresetId : (result.data[0]?.id ?? null),
+          },
+        };
+      });
+    } catch (error) {
+      set((s) => ({ presets: { ...s.presets, loading: false, error: errText(error) } }));
+    }
+  },
+
+  selectPreset: (presetId: string | null) => {
+    set((state) => {
+      const preset = state.presets.presets.find((entry) => entry.id === presetId);
+      const paramValues: Record<string, string | number> = {};
+      if (preset) {
+        for (const parameter of preset.parameters) {
+          paramValues[parameter.key] = parameter.defaultValue;
+        }
+      }
+      return { presets: { ...state.presets, selectedPresetId: presetId, paramValues } };
+    });
+  },
+
+  setPresetParam: (key: string, value: string | number) => {
+    set((state) => ({
+      presets: { ...state.presets, paramValues: { ...state.presets.paramValues, [key]: value } },
+    }));
+  },
+
+  resetPresetParams: (presetId?: string) => {
+    set((state) => {
+      const targetId = presetId ?? state.presets.selectedPresetId;
+      const preset = state.presets.presets.find((entry) => entry.id === targetId);
+      const paramValues: Record<string, string | number> = {};
+      if (preset) {
+        for (const parameter of preset.parameters) {
+          paramValues[parameter.key] = parameter.defaultValue;
+        }
+      }
+      return { presets: { ...state.presets, paramValues } };
+    });
+  },
+
+  savePreset: async (preset: PresetTemplate) => {
+    if (typeof window === 'undefined' || !window.morf) return false;
+    try {
+      const result = await api().presets.save({ preset });
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return false;
+      }
+      set((s) => ({ presets: { ...s.presets, presets: result.data, error: null } }));
+      get().pushNotice('success', `Saved preset "${preset.name}".`);
+      return true;
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+      return false;
+    }
+  },
+
+  deletePreset: async (id: string) => {
+    if (typeof window === 'undefined' || !window.morf) return false;
+    try {
+      const result = await api().presets.remove({ id });
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return false;
+      }
+      set((s) => ({
+        presets: {
+          ...s.presets,
+          presets: result.data,
+          selectedPresetId: s.presets.selectedPresetId === id ? (result.data[0]?.id ?? null) : s.presets.selectedPresetId,
+        },
+      }));
+      return true;
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+      return false;
+    }
+  },
+
+  exportPresets: async (ids?: string[]) => {
+    if (typeof window === 'undefined' || !window.morf) return null;
+    try {
+      const result = await api().presets.export(ids ? { ids } : {});
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return null;
+      }
+      return result.data.json;
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+      return null;
+    }
+  },
+
+  importPresets: async (json: string) => {
+    if (typeof window === 'undefined' || !window.morf) return false;
+    try {
+      const result = await api().presets.import({ json });
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return false;
+      }
+      set((s) => ({ presets: { ...s.presets, presets: result.data.presets } }));
+      get().pushNotice('success', `Imported ${result.data.importedCount} preset(s).`);
+      return true;
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+      return false;
+    }
+  },
+
+  renderSelectedPreset: async () => {
+    const state = get();
+    const presetId = state.presets.selectedPresetId;
+    if (!presetId) return;
+    if (typeof window === 'undefined' || !window.morf) return;
+    const inputPaths = state.media.files.map((file) => file.path);
+    if (inputPaths.length === 0) {
+      get().pushNotice('warning', 'Add media files before rendering a preset.');
+      return;
+    }
+    set((s) => ({ prompt: { ...s.prompt, isPlanning: true, planError: null } }));
+    try {
+      const result = await api().presets.render({
+        presetId,
+        inputPaths,
+        paramValues: state.presets.paramValues,
+        ...(state.prompt.conflictPolicy !== null ? { conflictPolicy: state.prompt.conflictPolicy } : {}),
+      });
+      if (!result.ok) {
+        set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: result.error.message } }));
+        get().pushNotice('error', result.error.message);
+        return;
+      }
+      set((s) => ({
+        prompt: { ...s.prompt, isPlanning: false, activePlan: result.data, planError: null },
+        ui: { ...s.ui, presetsOpen: false },
+      }));
+    } catch (error) {
+      set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: errText(error) } }));
+    }
+  },
+
+  /* ---------------------------------------------------------------------- */
+  /* Settings                                                               */
+  /* ---------------------------------------------------------------------- */
+
+  loadSettings: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    try {
+      const result = await api().settings.get();
+      if (!result.ok) {
+        set((s) => ({ settings: { ...s.settings, error: result.error.message, loaded: true } }));
+        return;
+      }
+      const view: SettingsView = result.data;
+      set((s) => ({
+        settings: {
+          ...s.settings,
+          loaded: true,
+          config: view.config,
+          apiKeys: view.apiKeys,
+          safeStorageAvailable: view.safeStorageAvailable,
+          error: null,
+        },
+        ui: { ...s.ui, theme: view.config.theme },
+      }));
+      if (get().settings.loaded) get().applyTheme();
+    } catch (error) {
+      set((s) => ({ settings: { ...s.settings, loaded: true, error: errText(error) } }));
+    }
+  },
+
+  updateSettings: async (patch: Partial<AppConfig>) => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    set((s) => ({ settings: { ...s.settings, saving: true, error: null } }));
+    try {
+      const result = await api().settings.update(patch);
+      if (!result.ok) {
+        set((s) => ({ settings: { ...s.settings, saving: false, error: result.error.message } }));
+        get().pushNotice('error', result.error.message);
+        return;
+      }
+      const view = result.data;
+      set((s) => ({
+        settings: {
+          ...s.settings,
+          saving: false,
+          loaded: true,
+          config: view.config,
+          apiKeys: view.apiKeys,
+          safeStorageAvailable: view.safeStorageAvailable,
+          error: null,
+        },
+        ui: { ...s.ui, theme: view.config.theme },
+      }));
+      get().applyTheme();
+    } catch (error) {
+      set((s) => ({ settings: { ...s.settings, saving: false, error: errText(error) } }));
+    }
+  },
+
+  setApiKey: async (providerId: string, apiKey: string) => {
+    if (typeof window === 'undefined' || !window.morf) return false;
+    try {
+      const result = await api().settings.setApiKey({ providerId, apiKey });
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return false;
+      }
+      set((s) => ({
+        settings: {
+          ...s.settings,
+          apiKeys: { ...s.settings.apiKeys, [providerId]: result.data.masked },
+        },
+      }));
+      get().pushNotice('success', 'API key saved (encrypted).');
+      return true;
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+      return false;
+    }
+  },
+
+  deleteApiKey: async (providerId: string) => {
+    if (typeof window === 'undefined' || !window.morf) return false;
+    try {
+      const result = await api().settings.deleteApiKey({ providerId });
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return false;
+      }
+      if (result.data.removed) {
+        set((s) => {
+          const next = { ...s.settings.apiKeys };
+          delete next[providerId];
+          return { settings: { ...s.settings, apiKeys: next } };
+        });
+        get().pushNotice('info', 'API key removed.');
+      }
+      return result.data.removed;
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+      return false;
+    }
+  },
+
+  testProvider: async (providerId: string) => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    set((s) => ({ settings: { ...s.settings, testingProviderId: providerId } }));
+    try {
+      const result = await api().settings.testProvider({ providerId });
+      if (!result.ok) {
+        set((s) => ({ settings: { ...s.settings, testingProviderId: null } }));
+        get().pushNotice('error', result.error.message);
+        return;
+      }
+      set((s) => ({
+        settings: {
+          ...s.settings,
+          testingProviderId: null,
+          providerTest: {
+            providerId,
+            reachable: result.data.reachable,
+            latencyMs: result.data.latencyMs,
+            message: result.data.message,
+            testedAt: new Date().toISOString(),
+          },
+        },
+      }));
+    } catch (error) {
+      set((s) => ({ settings: { ...s.settings, testingProviderId: null } }));
+      get().pushNotice('error', errText(error));
+    }
+  },
+
+  loadOllamaModels: async (baseUrl?: string) => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    set((s) => ({ settings: { ...s.settings, ollamaModelsLoading: true, ollamaError: null } }));
+    try {
+      const result = await api().settings.listOllamaModels(baseUrl ? { baseUrl } : {});
+      if (!result.ok) {
+        set((s) => ({
+          settings: { ...s.settings, ollamaModelsLoading: false, ollamaError: result.error.message, ollamaModels: [] },
+        }));
+        return;
+      }
+      set((s) => ({
+        settings: {
+          ...s.settings,
+          ollamaModelsLoading: false,
+          ollamaModels: result.data.models,
+          ollamaError: null,
+        },
+      }));
+    } catch (error) {
+      set((s) => ({
+        settings: { ...s.settings, ollamaModelsLoading: false, ollamaError: errText(error) },
+      }));
+    }
+  },
+
+  /* ---------------------------------------------------------------------- */
+  /* UI drawers / theme / notices                                           */
+  /* ---------------------------------------------------------------------- */
+
+  setPresetsOpen: (open: boolean) => {
+    set((s) => ({ ui: { ...s.ui, presetsOpen: open, settingsOpen: open ? false : s.ui.settingsOpen } }));
+  },
+
+  setSettingsOpen: (open: boolean) => {
+    set((s) => ({ ui: { ...s.ui, settingsOpen: open, presetsOpen: open ? false : s.ui.presetsOpen } }));
+  },
+
+  openLogs: (jobId: string) => {
+    set((s) => ({ ui: { ...s.ui, logsJobId: jobId } }));
+  },
+
+  closeLogs: () => {
+    set((s) => ({ ui: { ...s.ui, logsJobId: null } }));
+  },
+
+  setTheme: (theme: ThemeMode) => {
+    set((s) => ({ ui: { ...s.ui, theme } }));
+    applyThemeToDocument(theme);
+  },
+
+  applyTheme: () => {
+    applyThemeToDocument(get().ui.theme);
+  },
+
+  pushNotice: (tone: NoticeTone, message: string) => {
+    noticeSequence += 1;
+    const notice: Notice = { id: noticeSequence, tone, message };
+    set((s) => ({ notices: [...s.notices.slice(-4), notice] }));
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        get().dismissNotice(notice.id);
+      }, 6000);
+    }
+  },
+
+  dismissNotice: (id: number) => {
+    set((s) => ({ notices: s.notices.filter((notice) => notice.id !== id) }));
+  },
+}));

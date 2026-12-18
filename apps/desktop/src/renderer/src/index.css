@@ -1,0 +1,70 @@
+@import "tailwindcss";
+
+/* Theme custom properties — M2-B will refine visual identity from these tokens. */
+:root {
+  --morf-bg: #0b0d12;
+  --morf-surface: #12151d;
+  --morf-surface-raised: #181c26;
+  --morf-border: #262b38;
+  --morf-text: #e7eaf3;
+  --morf-text-muted: #8b93a7;
+  --morf-accent: #6d8cff;
+  --morf-accent-contrast: #ffffff;
+  --morf-success: #3fb97a;
+  --morf-warning: #e0a23c;
+  --morf-danger: #e56060;
+  --morf-titlebar-height: 40px;
+}
+
+:root[data-theme='light'] {
+  --morf-bg: #f5f6f9;
+  --morf-surface: #ffffff;
+  --morf-surface-raised: #eef1f6;
+  --morf-border: #d4d9e3;
+  --morf-text: #171a21;
+  --morf-text-muted: #5a6377;
+  --morf-accent: #3559d6;
+  --morf-accent-contrast: #ffffff;
+  --morf-success: #1f8f57;
+  --morf-warning: #a8690d;
+  --morf-danger: #c33b3b;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--morf-bg);
+  color: var(--morf-text);
+  font-family:
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  overflow: hidden;
+}
+
+.morf-drag-region {
+  -webkit-app-region: drag;
+}
+
+.morf-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.morf-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--morf-border) transparent;
+}
