@@ -81,7 +81,7 @@ export function App(): React.JSX.Element {
       <EnvironmentBanner />
       <main className="flex min-h-0 flex-1 gap-3 p-3">
         {/* Left column: Media Pool */}
-        <div className="flex min-h-0 w-[296px] shrink-0 flex-col lg:w-[356px]">
+        <div className="flex min-h-0 w-[308px] shrink-0 flex-col lg:w-[356px]">
           <MediaPool />
         </div>
 

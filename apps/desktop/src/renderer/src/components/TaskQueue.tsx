@@ -216,10 +216,10 @@ export function TaskQueue(): React.JSX.Element {
             return (
               <li
                 key={job.id}
-                className={`cursor-pointer px-3 py-2.5 text-xs transition-colors ${
+                className={`cursor-pointer border-l-2 px-3 py-2.5 text-xs transition-colors ${
                   selected
-                    ? 'bg-[var(--morf-surface-raised)]'
-                    : 'hover:bg-[var(--morf-surface-hover)]/60'
+                    ? 'border-l-[var(--morf-accent)] bg-[var(--morf-accent-soft)]/35'
+                    : 'border-l-transparent hover:bg-[var(--morf-surface-hover)]/60'
                 }`}
                 onClick={() => selectJob(job.id)}
               >

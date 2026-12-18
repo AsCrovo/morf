@@ -238,11 +238,11 @@ export function PlanReviewCard(): React.JSX.Element | null {
 
   return (
     <section
-      className="morf-card flex min-h-0 max-h-[45%] shrink-0 flex-col overflow-hidden rounded-xl"
+      className="morf-card flex min-h-0 max-h-[38%] shrink-0 flex-col overflow-hidden rounded-xl"
       data-testid="plan-review"
     >
       {/* Header */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--morf-border)] px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--morf-border)] px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <ShieldCheck size={14} className="text-[var(--morf-accent)]" aria-hidden />
           <h2 className="text-xs font-semibold tracking-wide text-[var(--morf-text)]">方案核验</h2>
@@ -269,7 +269,7 @@ export function PlanReviewCard(): React.JSX.Element | null {
       </div>
 
       {/* Body */}
-      <div className="morf-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+      <div className="morf-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
         <p className="text-xs leading-relaxed text-[var(--morf-text-secondary)]">{plan.summary}</p>
 
         {plan.warnings.length > 0 ? (
@@ -324,7 +324,7 @@ export function PlanReviewCard(): React.JSX.Element | null {
       ) : null}
 
       {/* Footer */}
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-3 py-1.5">
         <label className="flex items-center gap-1.5 text-[11px] text-[var(--morf-text-muted)]">
           <span>同名冲突</span>
           <select

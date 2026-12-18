@@ -97,22 +97,24 @@ export function MediaPool(): React.JSX.Element {
       ) : null}
 
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--morf-border)] px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <h2 className="text-xs font-semibold tracking-wide text-[var(--morf-text)]">媒体池</h2>
-          <span className="tabular-nums rounded-full border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--morf-text-muted)]">
+      <div className="flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--morf-border)] px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h2 className="shrink-0 whitespace-nowrap text-xs font-semibold tracking-wide text-[var(--morf-text)]">
+            媒体池
+          </h2>
+          <span className="tabular-nums shrink-0 whitespace-nowrap rounded-full border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--morf-text-muted)]">
             {files.length} 个文件
           </span>
           {probing ? (
-            <LoaderCircle size={12} className="animate-spin text-[var(--morf-accent)]" aria-hidden />
+            <LoaderCircle size={12} className="shrink-0 animate-spin text-[var(--morf-accent)]" aria-hidden />
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={() => void pickFiles()}
             disabled={probing}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)] disabled:opacity-45"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)] disabled:opacity-45 lg:px-2"
             title="添加媒体文件"
           >
             <Plus size={12.5} aria-hidden />
@@ -122,7 +124,7 @@ export function MediaPool(): React.JSX.Element {
             type="button"
             onClick={() => void pickFolder()}
             disabled={probing}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)] disabled:opacity-45"
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] font-medium text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)] disabled:opacity-45 lg:px-2"
             title="递归导入文件夹"
           >
             <FolderOpen size={12.5} aria-hidden />
@@ -132,7 +134,7 @@ export function MediaPool(): React.JSX.Element {
             type="button"
             onClick={clearMedia}
             disabled={files.length === 0 || probing}
-            className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)] disabled:opacity-35"
+            className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)] disabled:opacity-35"
             title="清空媒体池"
             aria-label="清空媒体池"
           >

@@ -57,17 +57,19 @@ export function PromptConsole(): React.JSX.Element {
 
   return (
     <section
-      className="morf-card flex shrink-0 flex-col gap-2.5 rounded-xl p-3"
+      className="morf-card flex shrink-0 flex-col gap-2 rounded-xl p-2.5 lg:p-3"
       data-testid="prompt-console"
     >
       {/* Header row */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="flex h-5 w-5 items-center justify-center rounded-md bg-[var(--morf-accent-soft)] text-[var(--morf-accent)]">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[var(--morf-accent-soft)] text-[var(--morf-accent)]">
             <Sparkles size={12.5} aria-hidden />
           </span>
-          <h2 className="text-xs font-semibold tracking-wide text-[var(--morf-text)]">AI 指令台</h2>
-          <span className="hidden text-[11px] text-[var(--morf-text-muted)] sm:inline">
+          <h2 className="shrink-0 whitespace-nowrap text-xs font-semibold tracking-wide text-[var(--morf-text)]">
+            AI 指令台
+          </h2>
+          <span className="hidden truncate text-[11px] text-[var(--morf-text-muted)] xl:inline">
             用自然语言描述处理需求，自动生成安全受控的 FFmpeg 方案
           </span>
         </div>
@@ -150,7 +152,7 @@ export function PromptConsole(): React.JSX.Element {
             }}
             rows={2}
             placeholder="例如：把左侧 4K HDR 素材转为剪辑兼容的 1080p H.264 MP4，保留立体声 AAC 音轨…"
-            className="morf-scroll min-h-[62px] w-full resize-none rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-3 py-2 pr-20 text-[13px] leading-relaxed text-[var(--morf-text)] transition-colors outline-none placeholder:text-[var(--morf-text-muted)] focus:border-[var(--morf-accent)]"
+            className="morf-scroll min-h-[54px] w-full resize-none rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-3 py-1.5 pr-20 text-[13px] leading-relaxed text-[var(--morf-text)] transition-colors outline-none placeholder:text-[var(--morf-text-muted)] focus:border-[var(--morf-accent)]"
             aria-label="处理指令"
           />
           <span className="pointer-events-none absolute right-2.5 bottom-2 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">
