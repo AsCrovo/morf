@@ -1,12 +1,43 @@
-import { Check, Pencil, Play, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  BookmarkPlus,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Cpu,
+  LoaderCircle,
+  Pencil,
+  Play,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useState } from 'react';
 
-import type { JobSpec } from '@morf/core';
+import type { JobSpec, MediaProbeSummary, PresetTemplate } from '@morf/core';
 
-import { RISK_TONE, formatArgvPreview, parseArgvLine } from '../lib/format';
+import { RISK_LABEL, RISK_TONE, formatArgvPreview, parseArgvLine } from '../lib/format';
 import { useMorfStore } from '../store/useMorfStore';
 
-function JobRow({ job, index }: { job: JobSpec; index: number }): React.JSX.Element {
+function resolveInputNames(job: JobSpec, files: MediaProbeSummary[]): string {
+  const names = job.inputIndices
+    .map((idx) => files[idx]?.fileName ?? `输入#${idx}`)
+    .filter(Boolean);
+  if (names.length === 0) return '媒体输入';
+  if (names.length === 1) return names[0] as string;
+  return `${names[0]} 等 ${names.length} 个文件`;
+}
+
+function JobRow({
+  job,
+  index,
+  files,
+}: {
+  job: JobSpec;
+  index: number;
+  files: MediaProbeSummary[];
+}): React.JSX.Element {
   const editingJobId = useMorfStore((state) => state.prompt.editingCommandJobId);
   const draftArgv = useMorfStore((state) => state.prompt.draftArgv);
   const startEditCommand = useMorfStore((state) => state.startEditCommand);
@@ -14,100 +45,143 @@ function JobRow({ job, index }: { job: JobSpec; index: number }): React.JSX.Elem
   const cancelEditCommand = useMorfStore((state) => state.cancelEditCommand);
   const applyEditedCommand = useMorfStore((state) => state.applyEditedCommand);
   const removePlanJob = useMorfStore((state) => state.removePlanJob);
+  const pushNotice = useMorfStore((state) => state.pushNotice);
 
   const editing = editingJobId === job.id;
   const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+
   const tone = RISK_TONE[job.riskLevel] ?? '';
+  const riskLabel = RISK_LABEL[job.riskLevel] ?? job.riskLevel;
+  const inputSummary = resolveInputNames(job, files);
+
+  const onCopyArgv = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(formatArgvPreview(job.argv));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      pushNotice('warning', '无法访问系统剪贴板，请手动展开复制命令。');
+    }
+  };
 
   return (
-    <li className="rounded-lg border border-[var(--morf-border)] bg-[var(--morf-bg)] p-2.5 text-xs">
+    <li className="rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-2.5 text-xs transition-colors">
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">#{index}</span>
+        <span className="tabular-nums mt-0.5 shrink-0 rounded bg-[var(--morf-surface-raised)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">
+          #{index}
+        </span>
+
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate font-medium" title={job.outputFileName}>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate font-medium text-[var(--morf-text)]" title={job.title}>
               {job.title}
             </span>
-            <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>{job.riskLevel}</span>
-            <span className="rounded bg-[var(--morf-surface-raised)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">
+            <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>{riskLabel}</span>
+            <span className="rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">
               .{job.outputExt}
             </span>
           </div>
-          <p className="mt-1 text-[11px] text-[var(--morf-text-muted)]">{job.explanation}</p>
-          <p className="mt-1 font-mono text-[11px] break-all text-[var(--morf-text-muted)]">
-            → {job.outputFileName}
-          </p>
+
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--morf-text-secondary)]">
+            <span className="max-w-[210px] truncate" title={inputSummary}>
+              {inputSummary}
+            </span>
+            <span className="text-[var(--morf-text-muted)]">→</span>
+            <span className="truncate text-[var(--morf-accent)]" title={job.outputFileName}>
+              {job.outputFileName}
+            </span>
+          </div>
+
+          {job.explanation ? (
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--morf-text-muted)]">{job.explanation}</p>
+          ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1">
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+            onClick={() => setExpanded((value) => !value)}
+            title={expanded ? '收起 FFmpeg 命令' : '展开 FFmpeg 命令'}
+          >
+            {expanded ? <ChevronDown size={12.5} aria-hidden /> : <ChevronRight size={12.5} aria-hidden />}
+            <span className="hidden sm:inline">命令</span>
+          </button>
           {!editing ? (
             <button
               type="button"
-              className="rounded p-1 text-[var(--morf-text-muted)] hover:bg-[var(--morf-surface-raised)] hover:text-[var(--morf-text)]"
-              title="Edit command"
+              className="rounded p-1 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+              title="编辑参数"
+              aria-label="编辑 FFmpeg 参数"
               onClick={() => {
                 startEditCommand(job.id, job.argv);
                 setExpanded(true);
               }}
             >
-              <Pencil size={13} aria-hidden />
+              <Pencil size={12.5} aria-hidden />
             </button>
           ) : null}
           <button
             type="button"
-            className="rounded p-1 text-[var(--morf-text-muted)] hover:bg-[var(--morf-surface)] hover:text-[var(--morf-danger)]"
-            title="Remove job from plan"
+            className="rounded p-1 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)]"
+            title="从当前方案移除该任务"
+            aria-label="移除任务"
             onClick={() => removePlanJob(job.id)}
           >
-            <Trash2 size={13} aria-hidden />
+            <Trash2 size={12.5} aria-hidden />
           </button>
         </div>
       </div>
 
-      <button
-        type="button"
-        className="mt-2 text-[11px] text-[var(--morf-text-muted)] underline-offset-2 hover:underline"
-        onClick={() => setExpanded((value) => !value)}
-      >
-        {expanded ? 'Hide command' : 'Show command'}
-      </button>
-
       {expanded ? (
         editing ? (
-          <div className="mt-2 space-y-2">
+          <div className="mt-2 space-y-2 border-t border-[var(--morf-border)] pt-2">
             <textarea
               value={formatArgvPreview(draftArgv)}
               onChange={(event) => updateDraftArgv(parseArgvLine(event.target.value))}
-              rows={4}
+              rows={3}
               spellCheck={false}
-              className="morf-scroll w-full resize-y rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] p-2 font-mono text-[11px] outline-none focus:border-[var(--morf-accent)]"
-              aria-label="Edited FFmpeg arguments"
+              className="morf-scroll w-full resize-y rounded-md border border-[var(--morf-border-strong)] bg-[var(--morf-surface)] p-2 font-mono text-[11px] text-[var(--morf-text)] outline-none focus:border-[var(--morf-accent)]"
+              aria-label="编辑 FFmpeg 参数"
             />
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                className="flex items-center gap-1 rounded-md bg-[var(--morf-accent)] px-2 py-1 text-[11px] font-medium text-[var(--morf-accent-contrast)]"
+                className="flex items-center gap-1 rounded-md bg-[var(--morf-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--morf-accent-contrast)] hover:bg-[var(--morf-accent-hover)]"
                 onClick={() => applyEditedCommand(job.id)}
               >
                 <Check size={12} aria-hidden />
-                Apply edit
+                应用修改
               </button>
               <button
                 type="button"
-                className="flex items-center gap-1 rounded-md border border-[var(--morf-border)] px-2 py-1 text-[11px] text-[var(--morf-text-muted)]"
+                className="flex items-center gap-1 rounded-md border border-[var(--morf-border)] px-2.5 py-1 text-[11px] text-[var(--morf-text-muted)] hover:text-[var(--morf-text)]"
                 onClick={cancelEditCommand}
               >
                 <X size={12} aria-hidden />
-                Cancel
+                取消
               </button>
-              <span className="text-[10px] text-[var(--morf-text-muted)]">
-                Placeholders {'{{INPUT_n}}'} and {'{{OUTPUT}}'} must stay intact.
+              <span className="text-[10.5px] text-[var(--morf-text-muted)]">
+                请保留 {'{{INPUT_n}}'} 与 {'{{OUTPUT}}'} 占位符完整
               </span>
             </div>
           </div>
         ) : (
-          <pre className="morf-scroll mt-2 max-h-40 overflow-auto rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] p-2 font-mono text-[11px] whitespace-pre-wrap break-all">
-            {formatArgvPreview(job.argv)}
-          </pre>
+          <div className="relative mt-2 border-t border-[var(--morf-border)] pt-2">
+            <pre className="morf-scroll max-h-36 overflow-auto rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] p-2 pr-14 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all text-[var(--morf-text-secondary)]">
+              ffmpeg {formatArgvPreview(job.argv)}
+            </pre>
+            <button
+              type="button"
+              onClick={() => void onCopyArgv()}
+              className="absolute top-3.5 right-1.5 flex items-center gap-1 rounded border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-1.5 py-0.5 text-[10px] text-[var(--morf-text-secondary)] transition-colors hover:text-[var(--morf-text)]"
+              title="复制命令参数"
+            >
+              {copied ? <Check size={10.5} className="text-[var(--morf-success)]" aria-hidden /> : <Copy size={10.5} aria-hidden />}
+              <span>{copied ? '已复制' : '复制'}</span>
+            </button>
+          </div>
         )
       ) : null}
     </li>
@@ -117,87 +191,182 @@ function JobRow({ job, index }: { job: JobSpec; index: number }): React.JSX.Elem
 export function PlanReviewCard(): React.JSX.Element | null {
   const plan = useMorfStore((state) => state.prompt.activePlan);
   const isPlanning = useMorfStore((state) => state.prompt.isPlanning);
+  const files = useMorfStore((state) => state.media.files);
   const enqueuing = useMorfStore((state) => state.queue.enqueuing);
   const conflictPolicy = useMorfStore((state) => state.prompt.conflictPolicy);
   const setConflictPolicy = useMorfStore((state) => state.setConflictPolicy);
   const enqueuePlan = useMorfStore((state) => state.enqueuePlan);
   const clearPlan = useMorfStore((state) => state.clearPlan);
+  const savePreset = useMorfStore((state) => state.savePreset);
+
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetNameDraft, setPresetNameDraft] = useState('');
 
   if (isPlanning && !plan) {
     return (
-      <section className="rounded-xl border border-[var(--morf-border)] bg-[var(--morf-surface)] p-4 text-xs text-[var(--morf-text-muted)]">
-        Planning your request…
+      <section className="morf-card flex shrink-0 items-center gap-2.5 rounded-xl px-3.5 py-3 text-xs text-[var(--morf-text-secondary)]">
+        <LoaderCircle size={15} className="animate-spin text-[var(--morf-accent)]" aria-hidden />
+        <span>正在结合媒体元数据与硬件能力规划安全的 FFmpeg 执行方案…</span>
       </section>
     );
   }
   if (!plan) return null;
 
+  const firstJob = plan.jobs[0];
+
+  const onConfirmSavePreset = async (): Promise<void> => {
+    if (!firstJob) return;
+    const trimmed = presetNameDraft.trim();
+    if (!trimmed) return;
+    const template: PresetTemplate = {
+      version: 'morf-preset-v1',
+      id: `custom-${Date.now().toString(36)}`,
+      name: trimmed,
+      description: plan.summary || firstJob.explanation || trimmed,
+      category: 'custom',
+      mode: plan.mode,
+      outputExt: firstJob.outputExt,
+      argvTemplate: firstJob.argv.length > 0 ? firstJob.argv : ['-i', '{{INPUT_0}}', '-c', 'copy', '{{OUTPUT}}'],
+      parameters: [],
+    };
+    const ok = await savePreset(template);
+    if (ok) {
+      setSavingPreset(false);
+      setPresetNameDraft('');
+    }
+  };
+
   return (
     <section
-      className="flex min-h-0 flex-col rounded-xl border border-[var(--morf-border)] bg-[var(--morf-surface)]"
+      className="morf-card flex min-h-0 max-h-[45%] shrink-0 flex-col overflow-hidden rounded-xl"
       data-testid="plan-review"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-[var(--morf-border)] px-3 py-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-xs font-semibold tracking-wide uppercase">Plan Review</h2>
-          <span className="rounded-full bg-[var(--morf-surface-raised)] px-2 py-0.5 text-[11px] text-[var(--morf-text-muted)]">
-            {plan.mode} · {plan.jobs.length} {plan.jobs.length === 1 ? 'job' : 'jobs'}
+      {/* Header */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--morf-border)] px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <ShieldCheck size={14} className="text-[var(--morf-accent)]" aria-hidden />
+          <h2 className="text-xs font-semibold tracking-wide text-[var(--morf-text)]">方案核验</h2>
+          <span className="rounded-full border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--morf-text-secondary)]">
+            {plan.mode === 'merge_all' ? '合并输出' : '逐文件处理'}
           </span>
+          <span className="tabular-nums rounded-full border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-2 py-0.5 text-[10.5px] text-[var(--morf-text-muted)]">
+            {plan.jobs.length} 个任务
+          </span>
+          {plan.usedHardwareAccel ? (
+            <span className="flex items-center gap-1 rounded-full border border-[var(--morf-success)]/30 bg-[var(--morf-success)]/10 px-2 py-0.5 font-mono text-[10.5px] font-medium text-[var(--morf-success)]">
+              <Cpu size={10.5} aria-hidden />
+              {plan.usedHardwareAccel}
+            </span>
+          ) : null}
         </div>
         <button
           type="button"
-          className="text-[11px] text-[var(--morf-text-muted)] hover:text-[var(--morf-text)]"
+          className="rounded px-2 py-0.5 text-[11px] text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
           onClick={clearPlan}
         >
-          Discard
+          放弃方案
         </button>
       </div>
 
-      <div className="morf-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
-        <p className="text-xs text-[var(--morf-text-muted)]">{plan.summary}</p>
-        {plan.usedHardwareAccel ? (
-          <p className="text-[11px] text-[var(--morf-accent)]">Hardware acceleration: {plan.usedHardwareAccel}</p>
-        ) : null}
+      {/* Body */}
+      <div className="morf-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
+        <p className="text-xs leading-relaxed text-[var(--morf-text-secondary)]">{plan.summary}</p>
+
         {plan.warnings.length > 0 ? (
-          <ul className="space-y-1 rounded-md border border-[var(--morf-warning)]/40 bg-[var(--morf-warning)]/10 p-2 text-[11px] text-[var(--morf-warning)]">
-            {plan.warnings.map((warning, index) => (
-              <li key={index}>• {warning}</li>
-            ))}
-          </ul>
+          <div className="flex items-start gap-2 rounded-lg border border-[var(--morf-warning)]/35 bg-[var(--morf-warning)]/10 px-2.5 py-2 text-[11px] text-[var(--morf-warning)]">
+            <AlertTriangle size={13.5} className="mt-0.5 shrink-0" aria-hidden />
+            <ul className="space-y-0.5">
+              {plan.warnings.map((warning, index) => (
+                <li key={index}>{warning}</li>
+              ))}
+            </ul>
+          </div>
         ) : null}
+
         <ul className="space-y-2">
           {plan.jobs.map((job, index) => (
-            <JobRow key={job.id} job={job} index={index} />
+            <JobRow key={job.id} job={job} index={index} files={files} />
           ))}
         </ul>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-t border-[var(--morf-border)] px-3 py-2">
+      {/* Save preset inline strip */}
+      {savingPreset ? (
+        <div className="flex shrink-0 items-center gap-2 border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-3 py-2 text-xs">
+          <input
+            type="text"
+            value={presetNameDraft}
+            onChange={(event) => setPresetNameDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void onConfirmSavePreset();
+              if (event.key === 'Escape') setSavingPreset(false);
+            }}
+            placeholder="输入自定义预设名称…"
+            autoFocus
+            className="min-w-0 flex-1 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1 text-xs text-[var(--morf-text)] outline-none focus:border-[var(--morf-accent)]"
+          />
+          <button
+            type="button"
+            disabled={!presetNameDraft.trim()}
+            onClick={() => void onConfirmSavePreset()}
+            className="rounded-md bg-[var(--morf-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--morf-accent-contrast)] disabled:opacity-40"
+          >
+            确认保存
+          </button>
+          <button
+            type="button"
+            onClick={() => setSavingPreset(false)}
+            className="rounded-md border border-[var(--morf-border)] px-2 py-1 text-[11px] text-[var(--morf-text-muted)] hover:text-[var(--morf-text)]"
+          >
+            取消
+          </button>
+        </div>
+      ) : null}
+
+      {/* Footer */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-3 py-2">
         <label className="flex items-center gap-1.5 text-[11px] text-[var(--morf-text-muted)]">
-          On conflict
+          <span>同名冲突</span>
           <select
             value={conflictPolicy ?? 'default'}
             onChange={(event) => {
               const value = event.target.value;
               setConflictPolicy(value === 'default' ? null : (value as 'rename' | 'overwrite' | 'skip'));
             }}
-            className="rounded border border-[var(--morf-border)] bg-[var(--morf-bg)] px-1.5 py-0.5 text-[11px]"
+            className="rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 text-[11px] text-[var(--morf-text)]"
           >
-            <option value="default">Use settings</option>
-            <option value="rename">Rename</option>
-            <option value="overwrite">Overwrite</option>
-            <option value="skip">Skip</option>
+            <option value="default">跟随全局设置</option>
+            <option value="rename">自动重命名</option>
+            <option value="overwrite">覆盖原文件</option>
+            <option value="skip">跳过已存在</option>
           </select>
         </label>
-        <button
-          type="button"
-          onClick={() => void enqueuePlan()}
-          disabled={enqueuing || plan.jobs.length === 0}
-          className="ml-auto flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-medium text-[var(--morf-accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40"
-        >
-          <Play size={13} aria-hidden />
-          {enqueuing ? 'Enqueuing…' : `Enqueue ${plan.jobs.length} job(s)`}
-        </button>
+
+        <div className="ml-auto flex items-center gap-2">
+          {firstJob ? (
+            <button
+              type="button"
+              onClick={() => {
+                setPresetNameDraft(firstJob.title || '自定义预设');
+                setSavingPreset((prev) => !prev);
+              }}
+              className="flex items-center gap-1.5 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+            >
+              <BookmarkPlus size={13} aria-hidden />
+              <span>存为预设</span>
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => void enqueuePlan()}
+            disabled={enqueuing || plan.jobs.length === 0}
+            className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] transition-colors hover:bg-[var(--morf-accent-hover)] disabled:opacity-40"
+          >
+            <Play size={12.5} aria-hidden />
+            <span>{enqueuing ? '加入队列中…' : `开始处理 (${plan.jobs.length})`}</span>
+          </button>
+        </div>
       </div>
     </section>
   );

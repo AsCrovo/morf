@@ -14,10 +14,10 @@ import { TaskQueue } from './components/TaskQueue';
 import { Titlebar } from './components/Titlebar';
 
 const TONE_STYLES: Record<NoticeTone, string> = {
-  info: 'border-[var(--morf-border)] bg-[var(--morf-surface)] text-[var(--morf-text)]',
-  success: 'border-[var(--morf-success)]/50 bg-[var(--morf-success)]/10 text-[var(--morf-success)]',
-  warning: 'border-[var(--morf-warning)]/50 bg-[var(--morf-warning)]/10 text-[var(--morf-warning)]',
-  error: 'border-[var(--morf-danger)]/50 bg-[var(--morf-danger)]/10 text-[var(--morf-danger)]',
+  info: 'border-[var(--morf-border-strong)] bg-[var(--morf-surface-raised)] text-[var(--morf-text)]',
+  success: 'border-[var(--morf-success)]/45 bg-[var(--morf-surface-raised)] text-[var(--morf-success)]',
+  warning: 'border-[var(--morf-warning)]/45 bg-[var(--morf-surface-raised)] text-[var(--morf-warning)]',
+  error: 'border-[var(--morf-danger)]/45 bg-[var(--morf-surface-raised)] text-[var(--morf-danger)]',
 };
 
 function ToneIcon({ tone }: { tone: NoticeTone }): React.JSX.Element {
@@ -43,18 +43,20 @@ function NoticeStack(): React.JSX.Element {
         <div
           key={notice.id}
           role="status"
-          className={`pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2 text-xs shadow-lg ${
+          className={`pointer-events-auto flex items-start gap-2 rounded-lg border px-3 py-2 text-xs shadow-xl backdrop-blur-sm ${
             TONE_STYLES[notice.tone]
           }`}
         >
           <span className="mt-0.5 shrink-0">
             <ToneIcon tone={notice.tone} />
           </span>
-          <span className="min-w-0 flex-1 break-words">{notice.message}</span>
+          <span className="min-w-0 flex-1 leading-relaxed break-words text-[var(--morf-text)]">
+            {notice.message}
+          </span>
           <button
             type="button"
-            aria-label="Dismiss notification"
-            className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
+            aria-label="关闭通知"
+            className="shrink-0 rounded p-0.5 text-[var(--morf-text-muted)] transition-colors hover:text-[var(--morf-text)]"
             onClick={() => dismissNotice(notice.id)}
           >
             <X size={12} aria-hidden />
@@ -78,22 +80,23 @@ export function App(): React.JSX.Element {
       <Titlebar />
       <EnvironmentBanner />
       <main className="flex min-h-0 flex-1 gap-3 p-3">
+        {/* Left column: Media Pool */}
+        <div className="flex min-h-0 w-[296px] shrink-0 flex-col lg:w-[356px]">
+          <MediaPool />
+        </div>
+
+        {/* Right main stage: Prompt -> Plan Review -> Task Queue */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
           <PromptConsole />
-          <div className="flex min-h-0 flex-1 gap-3">
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-              <MediaPool />
-              <PlanReviewCard />
-            </div>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <TaskQueue />
-            </div>
-          </div>
+          <PlanReviewCard />
+          <TaskQueue />
         </div>
-        <PresetsDrawer />
-        <SettingsDrawer />
-        {logsOpen ? <LogDrawer /> : null}
       </main>
+
+      {/* Slide-over drawers */}
+      <PresetsDrawer />
+      <SettingsDrawer />
+      {logsOpen ? <LogDrawer /> : null}
       <NoticeStack />
     </div>
   );
