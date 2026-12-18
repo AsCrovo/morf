@@ -1,80 +1,111 @@
-import { AlertTriangle, CheckCircle2, Cpu, RefreshCw, Terminal } from 'lucide-react';
-
-import type { HardwareCapabilityReport } from '@morf/core';
+import { AlertTriangle, KeyRound, RefreshCw, Settings, X } from 'lucide-react';
+import { useState } from 'react';
 
 import { useMorfStore } from '../store/useMorfStore';
 
-function hardwareSummary(hardware: HardwareCapabilityReport | null): string {
-  if (!hardware) return 'Hardware acceleration unavailable';
-  const working = hardware.workingEncoders;
-  if (working.length === 0) return 'Software encoding only (no verified hardware encoders)';
-  return `HW: ${working.map((encoder) => encoder.encoder).join(', ')}`;
-}
-
-export function EnvironmentBanner(): React.JSX.Element {
+export function EnvironmentBanner(): React.JSX.Element | null {
   const environment = useMorfStore((state) => state.environment);
+  const config = useMorfStore((state) => state.settings.config);
+  const apiKeys = useMorfStore((state) => state.settings.apiKeys);
+  const settingsLoaded = useMorfStore((state) => state.settings.loaded);
   const refreshEnvironment = useMorfStore((state) => state.refreshEnvironment);
+  const setSettingsOpen = useMorfStore((state) => state.setSettingsOpen);
+  const [dismissedKeyNotice, setDismissedKeyNotice] = useState(false);
 
-  const { binaries, hardware, loading, error } = environment;
+  const { binaries, loading, error } = environment;
+  const hasDetected = environment.lastDetectedAt !== null;
   const ffmpegOk = Boolean(binaries?.ffmpeg);
   const ffprobeOk = Boolean(binaries?.ffprobe);
-  const allOk = ffmpegOk && ffprobeOk;
+  const binariesMissing = hasDetected && (!ffmpegOk || !ffprobeOk);
+
+  const activeProvider = config?.providers.find((entry) => entry.id === config.activeProviderId) ?? null;
+  const needsApiKey =
+    settingsLoaded &&
+    activeProvider !== null &&
+    activeProvider.kind !== 'ollama' &&
+    !apiKeys[activeProvider.id];
+
+  const showApiKeyOnlyNotice = !binariesMissing && !error && needsApiKey && !dismissedKeyNotice;
+
+  if (!binariesMissing && !error && !showApiKeyOnlyNotice) {
+    return null;
+  }
 
   return (
     <div
-      className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-[var(--morf-border)] bg-[var(--morf-surface)] px-4 py-2 text-xs"
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3.5 py-1.5 text-xs ${
+        binariesMissing || error
+          ? 'border-[var(--morf-warning)]/30 bg-[var(--morf-warning)]/8 text-[var(--morf-text)]'
+          : 'border-[var(--morf-border)] bg-[var(--morf-surface-raised)] text-[var(--morf-text-secondary)]'
+      }`}
       data-testid="environment-banner"
     >
-      <div className="flex items-center gap-1.5">
-        {allOk ? (
-          <CheckCircle2 size={14} className="text-[var(--morf-success)]" aria-hidden />
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        {binariesMissing || error ? (
+          <AlertTriangle size={14} className="shrink-0 text-[var(--morf-warning)]" aria-hidden />
         ) : (
-          <AlertTriangle size={14} className="text-[var(--morf-warning)]" aria-hidden />
+          <KeyRound size={13.5} className="shrink-0 text-[var(--morf-accent)]" aria-hidden />
         )}
-        <span
-          className={allOk ? 'font-medium' : 'font-medium text-[var(--morf-warning)]'}
-          title={binaries?.ffmpeg?.path ? `ffmpeg: ${binaries.ffmpeg.path}` : undefined}
-        >
-          {loading
-            ? 'Detecting environment…'
-            : allOk
-              ? `FFmpeg ${binaries?.ffmpeg?.version ?? 'detected'}`
-              : 'FFmpeg / ffprobe not found'}
-        </span>
-        {ffmpegOk && !ffprobeOk ? (
-          <span className="text-[var(--morf-text-muted)]">(ffprobe missing)</span>
-        ) : null}
-        {!ffmpegOk && ffprobeOk ? (
-          <span className="text-[var(--morf-text-muted)]">(ffmpeg missing)</span>
-        ) : null}
+
+        {binariesMissing ? (
+          <span className="truncate">
+            <strong className="font-medium text-[var(--morf-warning)]">
+              {!ffmpegOk && !ffprobeOk
+                ? '未检测到 FFmpeg 与 ffprobe'
+                : !ffmpegOk
+                  ? '未检测到 ffmpeg 可执行文件'
+                  : '未检测到 ffprobe 可执行文件'}
+            </strong>
+            <span className="ml-2 text-[var(--morf-text-muted)]">
+              请将其加入系统 PATH 或在设置中手动指定路径，内置预设依赖 FFmpeg 本地运行。
+            </span>
+          </span>
+        ) : error ? (
+          <span className="truncate text-[var(--morf-danger)]">环境探测失败：{error}</span>
+        ) : (
+          <span className="truncate">
+            <span className="font-medium text-[var(--morf-text)]">
+              当前 AI Provider（{activeProvider?.name}）尚未配置 API Key
+            </span>
+            <span className="ml-2 text-[var(--morf-text-muted)]">
+              内置预设可离线直接使用，无需 API Key；如需自然语言智能规划请配置密钥或切换本地 Ollama。
+            </span>
+          </span>
+        )}
       </div>
 
-      <div className="flex items-center gap-1.5 text-[var(--morf-text-muted)]">
-        {hardware && hardware.workingEncoders.length > 0 ? (
-          <Cpu size={13} className="text-[var(--morf-success)]" aria-hidden />
-        ) : (
-          <Terminal size={13} aria-hidden />
-        )}
-        <span title={hardware ? `Preferred H.264: ${hardware.preferredH264Encoder}` : undefined}>
-          {hardwareSummary(hardware)}
-        </span>
-      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {binariesMissing || error ? (
+          <button
+            type="button"
+            onClick={() => void refreshEnvironment(true)}
+            disabled={loading}
+            className="flex items-center gap-1 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-0.5 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] disabled:opacity-50"
+          >
+            <RefreshCw size={11} className={loading ? 'animate-spin' : ''} aria-hidden />
+            重新探测
+          </button>
+        ) : null}
 
-      {error ? (
-        <span className="text-[var(--morf-danger)]">{error}</span>
-      ) : null}
-
-      <div className="ml-auto flex items-center gap-2">
         <button
           type="button"
-          onClick={() => void refreshEnvironment(true)}
-          disabled={loading}
-          className="flex items-center gap-1 rounded-md border border-[var(--morf-border)] px-2 py-0.5 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-raised)] disabled:opacity-50"
-          title="Re-detect FFmpeg and hardware encoders"
+          onClick={() => setSettingsOpen(true)}
+          className="flex items-center gap-1 rounded-md bg-[var(--morf-accent)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--morf-accent-contrast)] transition-colors hover:bg-[var(--morf-accent-hover)]"
         >
-          <RefreshCw size={11} className={loading ? 'animate-spin' : ''} aria-hidden />
-          Refresh
+          <Settings size={11} aria-hidden />
+          前往设置
         </button>
+
+        {showApiKeyOnlyNotice ? (
+          <button
+            type="button"
+            aria-label="收起提示"
+            onClick={() => setDismissedKeyNotice(true)}
+            className="rounded p-0.5 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+          >
+            <X size={13} aria-hidden />
+          </button>
+        ) : null}
       </div>
     </div>
   );
