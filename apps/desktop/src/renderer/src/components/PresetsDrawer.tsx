@@ -1,8 +1,9 @@
-import { Download, Play, Save, Trash2, Upload, X } from 'lucide-react';
-import { useState } from 'react';
+import { Download, Layers, Play, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 
 import type { PresetTemplate } from '@morf/core';
 
+import { PRESET_CATEGORY_LABEL } from '../lib/format';
 import { useMorfStore } from '../store/useMorfStore';
 
 export function PresetsDrawer(): React.JSX.Element | null {
@@ -23,8 +24,34 @@ export function PresetsDrawer(): React.JSX.Element | null {
   const exportPresets = useMorfStore((state) => state.exportPresets);
   const importPresets = useMorfStore((state) => state.importPresets);
   const pushNotice = useMorfStore((state) => state.pushNotice);
+
+  const [activeCategory, setActiveCategory] = useState<string>('all');
   const [importText, setImportText] = useState('');
   const [showImport, setShowImport] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, setOpen]);
+
+  const categories = useMemo(() => {
+    const unique = new Set<string>(['all']);
+    for (const preset of presets) {
+      unique.add(preset.category);
+    }
+    return Array.from(unique);
+  }, [presets]);
+
+  const filteredPresets = useMemo(() => {
+    if (activeCategory === 'all') return presets;
+    return presets.filter((preset) => preset.category === activeCategory);
+  }, [presets, activeCategory]);
 
   if (!open) return null;
 
@@ -32,7 +59,7 @@ export function PresetsDrawer(): React.JSX.Element | null {
 
   const onSaveCopy = async (preset: PresetTemplate): Promise<void> => {
     const copyId = `${preset.id}-custom-${Date.now().toString(36)}`;
-    await savePreset({ ...preset, id: copyId, name: `${preset.name} (copy)` });
+    await savePreset({ ...preset, id: copyId, name: `${preset.name}（副本）` });
   };
 
   const onExport = async (): Promise<void> => {
@@ -40,9 +67,9 @@ export function PresetsDrawer(): React.JSX.Element | null {
     if (json) {
       try {
         await navigator.clipboard.writeText(json);
-        pushNotice('success', 'Preset JSON copied to clipboard.');
+        pushNotice('success', '预设 JSON 已复制到剪贴板。');
       } catch {
-        pushNotice('info', 'Preset JSON generated (clipboard unavailable).');
+        pushNotice('info', '已生成预设 JSON（当前环境剪贴板不可用）。');
       }
     }
   };
@@ -57,180 +84,249 @@ export function PresetsDrawer(): React.JSX.Element | null {
   };
 
   return (
-    <aside
-      className="flex w-[340px] shrink-0 flex-col rounded-xl border border-[var(--morf-border)] bg-[var(--morf-surface)]"
-      data-testid="presets-drawer"
-    >
-      <div className="flex items-center justify-between border-b border-[var(--morf-border)] px-3 py-2">
-        <h2 className="text-xs font-semibold tracking-wide uppercase">Presets</h2>
-        <button
-          type="button"
-          aria-label="Close presets"
-          className="rounded p-1 text-[var(--morf-text-muted)] hover:bg-[var(--morf-surface-raised)]"
-          onClick={() => setOpen(false)}
-        >
-          <X size={14} aria-hidden />
-        </button>
-      </div>
+    <div className="fixed inset-x-0 top-[var(--morf-titlebar-height)] bottom-0 z-40 flex justify-end">
+      {/* Backdrop scrim */}
+      <div
+        className="absolute inset-0 bg-[var(--morf-scrim)] backdrop-blur-[2px]"
+        onClick={() => setOpen(false)}
+        aria-hidden="true"
+      />
 
-      {error ? <div className="px-3 py-1.5 text-[11px] text-[var(--morf-danger)]">{error}</div> : null}
-
-      <div className="morf-scroll min-h-0 flex-1 overflow-y-auto p-2">
-        {loading && presets.length === 0 ? (
-          <p className="p-2 text-xs text-[var(--morf-text-muted)]">Loading presets…</p>
-        ) : (
-          <ul className="space-y-1">
-            {presets.map((preset) => {
-              const isSelected = preset.id === selectedPresetId;
-              const isBuiltin = builtinIds.includes(preset.id);
-              return (
-                <li key={preset.id}>
-                  <button
-                    type="button"
-                    onClick={() => selectPreset(preset.id)}
-                    className={`w-full rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
-                      isSelected
-                        ? 'border-[var(--morf-accent)] bg-[var(--morf-accent)]/10'
-                        : 'border-transparent hover:bg-[var(--morf-surface-raised)]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      <span className="truncate font-medium">{preset.name}</span>
-                      <span className="ml-auto shrink-0 rounded bg-[var(--morf-surface-raised)] px-1.5 py-0.5 text-[10px] text-[var(--morf-text-muted)]">
-                        {preset.category}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 text-[11px] text-[var(--morf-text-muted)]">
-                      {preset.description}
-                    </p>
-                    {!isBuiltin ? (
-                      <span className="mt-1 inline-block text-[10px] text-[var(--morf-accent)]">Custom</span>
-                    ) : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-
-      {selected ? (
-        <div className="space-y-2 border-t border-[var(--morf-border)] p-3 text-xs">
-          <p className="font-medium">{selected.name}</p>
-          {selected.parameters.length === 0 ? (
-            <p className="text-[11px] text-[var(--morf-text-muted)]">This preset has no parameters.</p>
-          ) : (
-            selected.parameters.map((parameter) => (
-              <label key={parameter.key} className="block space-y-1">
-                <span className="text-[11px] text-[var(--morf-text-muted)]">{parameter.label}</span>
-                {parameter.type === 'select' ? (
-                  <select
-                    value={String(paramValues[parameter.key] ?? parameter.defaultValue)}
-                    onChange={(event) => setPresetParam(parameter.key, event.target.value)}
-                    className="w-full rounded border border-[var(--morf-border)] bg-[var(--morf-bg)] px-2 py-1 text-xs"
-                  >
-                    {(parameter.options ?? []).map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type={parameter.type === 'number' ? 'number' : 'text'}
-                    value={String(paramValues[parameter.key] ?? parameter.defaultValue)}
-                    min={parameter.min}
-                    max={parameter.max}
-                    onChange={(event) =>
-                      setPresetParam(
-                        parameter.key,
-                        parameter.type === 'number' ? Number(event.target.value) : event.target.value,
-                      )
-                    }
-                    className="w-full rounded border border-[var(--morf-border)] bg-[var(--morf-bg)] px-2 py-1 text-xs"
-                  />
-                )}
-              </label>
-            ))
-          )}
-
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <button
-              type="button"
-              onClick={() => void renderSelectedPreset()}
-              className="flex items-center gap-1 rounded-md bg-[var(--morf-accent)] px-2.5 py-1.5 text-xs font-medium text-[var(--morf-accent-contrast)]"
-            >
-              <Play size={12} aria-hidden />
-              Render to plan
-            </button>
-            <button
-              type="button"
-              onClick={() => resetPresetParams(selected.id)}
-              className="rounded-md border border-[var(--morf-border)] px-2 py-1.5 text-[11px] text-[var(--morf-text-muted)]"
-            >
-              Reset
-            </button>
-            <button
-              type="button"
-              onClick={() => void onSaveCopy(selected)}
-              className="flex items-center gap-1 rounded-md border border-[var(--morf-border)] px-2 py-1.5 text-[11px] text-[var(--morf-text-muted)] hover:text-[var(--morf-text)]"
-              title="Save a custom copy you can edit"
-            >
-              <Save size={12} aria-hidden />
-              Save copy
-            </button>
-            {builtinIds.includes(selected.id) ? null : (
-              <button
-                type="button"
-                onClick={() => void deletePreset(selected.id)}
-                className="flex items-center gap-1 rounded-md border border-[var(--morf-border)] px-2 py-1.5 text-[11px] text-[var(--morf-text-muted)] hover:text-[var(--morf-danger)]"
-              >
-                <Trash2 size={12} aria-hidden />
-                Delete
-              </button>
-            )}
+      {/* Drawer panel */}
+      <aside
+        role="dialog"
+        aria-modal="true"
+        aria-label="预设库"
+        style={{ boxShadow: 'var(--morf-shadow-drawer)' }}
+        className="relative z-10 flex h-full w-[400px] max-w-[calc(100vw-24px)] flex-col border-l border-[var(--morf-border)] bg-[var(--morf-surface)]"
+        data-testid="presets-drawer"
+      >
+        {/* Header */}
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--morf-border)] px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <Layers size={14} className="text-[var(--morf-accent)]" aria-hidden />
+            <h2 className="text-xs font-semibold tracking-wide text-[var(--morf-text)]">预设库</h2>
+            <span className="tabular-nums rounded-full border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-2 py-0.5 text-[10.5px] text-[var(--morf-text-muted)]">
+              {presets.length} 个模板
+            </span>
           </div>
-        </div>
-      ) : null}
-
-      <div className="flex items-center gap-1.5 border-t border-[var(--morf-border)] px-3 py-2">
-        <button
-          type="button"
-          onClick={() => void onExport()}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-muted)] hover:bg-[var(--morf-surface-raised)]"
-        >
-          <Download size={12} aria-hidden />
-          Export JSON
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowImport((value) => !value)}
-          className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-muted)] hover:bg-[var(--morf-surface-raised)]"
-        >
-          <Upload size={12} aria-hidden />
-          Import JSON
-        </button>
-      </div>
-
-      {showImport ? (
-        <div className="space-y-2 border-t border-[var(--morf-border)] p-3">
-          <textarea
-            value={importText}
-            onChange={(event) => setImportText(event.target.value)}
-            rows={4}
-            placeholder='Paste exported preset JSON here…'
-            className="morf-scroll w-full rounded border border-[var(--morf-border)] bg-[var(--morf-bg)] p-2 font-mono text-[11px]"
-          />
           <button
             type="button"
-            onClick={() => void onImport()}
-            disabled={importText.trim().length === 0}
-            className="rounded-md bg-[var(--morf-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--morf-accent-contrast)] disabled:opacity-40"
+            aria-label="关闭预设库"
+            title="关闭 (Esc)"
+            className="rounded-md p-1 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+            onClick={() => setOpen(false)}
           >
-            Import presets
+            <X size={14} aria-hidden />
           </button>
         </div>
-      ) : null}
-    </aside>
+
+        {/* Category filter chips */}
+        <div className="morf-scroll flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-3 py-2">
+          {categories.map((category) => {
+            const active = category === activeCategory;
+            const label = PRESET_CATEGORY_LABEL[category] ?? category;
+            return (
+              <button
+                key={category}
+                type="button"
+                onClick={() => setActiveCategory(category)}
+                className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  active
+                    ? 'border-[var(--morf-accent)] bg-[var(--morf-accent)] text-[var(--morf-accent-contrast)]'
+                    : 'border-[var(--morf-border)] bg-[var(--morf-surface)] text-[var(--morf-text-secondary)] hover:border-[var(--morf-border-strong)] hover:text-[var(--morf-text)]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        {error ? (
+          <div className="shrink-0 border-b border-[var(--morf-danger)]/30 bg-[var(--morf-danger)]/10 px-3 py-1.5 text-[11px] text-[var(--morf-danger)]">
+            {error}
+          </div>
+        ) : null}
+
+        {/* Preset list */}
+        <div className="morf-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
+          {loading && presets.length === 0 ? (
+            <p className="p-3 text-xs text-[var(--morf-text-muted)]">正在加载预设模板…</p>
+          ) : filteredPresets.length === 0 ? (
+            <p className="p-4 text-center text-xs text-[var(--morf-text-muted)]">该分类下暂无预设</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {filteredPresets.map((preset) => {
+                const isSelected = preset.id === selectedPresetId;
+                const isBuiltin = builtinIds.includes(preset.id);
+                const catLabel = PRESET_CATEGORY_LABEL[preset.category] ?? preset.category;
+                return (
+                  <li key={preset.id}>
+                    <button
+                      type="button"
+                      onClick={() => selectPreset(preset.id)}
+                      className={`w-full rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
+                        isSelected
+                          ? 'border-[var(--morf-accent)] bg-[var(--morf-accent-soft)]'
+                          : 'border-[var(--morf-border)]/70 bg-[var(--morf-surface-recessed)] hover:border-[var(--morf-border-strong)] hover:bg-[var(--morf-surface-hover)]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="truncate font-medium text-[var(--morf-text)]">{preset.name}</span>
+                        {!isBuiltin ? (
+                          <span className="shrink-0 rounded border border-[var(--morf-accent)]/35 bg-[var(--morf-accent-soft)] px-1.5 py-0.2 text-[10px] font-medium text-[var(--morf-accent)]">
+                            自定义
+                          </span>
+                        ) : null}
+                        <span className="ml-auto shrink-0 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 text-[10px] text-[var(--morf-text-muted)]">
+                          {catLabel}
+                        </span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[var(--morf-text-muted)]">
+                        {preset.description}
+                      </p>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {/* Selected preset parameter editor */}
+        {selected ? (
+          <div className="shrink-0 space-y-2.5 border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] p-3.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate font-semibold text-[var(--morf-text)]">{selected.name}</p>
+              <span className="shrink-0 font-mono text-[10.5px] text-[var(--morf-text-muted)]">
+                .{selected.outputExt}
+              </span>
+            </div>
+
+            {selected.parameters.length === 0 ? (
+              <p className="text-[11px] text-[var(--morf-text-muted)]">此预设无需额外参数，可直接应用。</p>
+            ) : (
+              <div className="grid grid-cols-1 gap-2">
+                {selected.parameters.map((parameter) => (
+                  <label key={parameter.key} className="block space-y-1">
+                    <span className="text-[11px] text-[var(--morf-text-secondary)]">{parameter.label}</span>
+                    {parameter.type === 'select' ? (
+                      <select
+                        value={String(paramValues[parameter.key] ?? parameter.defaultValue)}
+                        onChange={(event) => setPresetParam(parameter.key, event.target.value)}
+                        className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 font-mono text-xs text-[var(--morf-text)]"
+                      >
+                        {(parameter.options ?? []).map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type={parameter.type === 'number' ? 'number' : 'text'}
+                        value={String(paramValues[parameter.key] ?? parameter.defaultValue)}
+                        min={parameter.min}
+                        max={parameter.max}
+                        onChange={(event) =>
+                          setPresetParam(
+                            parameter.key,
+                            parameter.type === 'number' ? Number(event.target.value) : event.target.value,
+                          )
+                        }
+                        className="tabular-nums w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 font-mono text-xs text-[var(--morf-text)]"
+                      />
+                    )}
+                  </label>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void renderSelectedPreset()}
+                className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] transition-colors hover:bg-[var(--morf-accent-hover)]"
+              >
+                <Play size={12} aria-hidden />
+                应用并生成方案
+              </button>
+              <button
+                type="button"
+                onClick={() => resetPresetParams(selected.id)}
+                className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] text-[var(--morf-text-secondary)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+                title="恢复默认参数"
+              >
+                <RotateCcw size={11.5} aria-hidden />
+                重置
+              </button>
+              <button
+                type="button"
+                onClick={() => void onSaveCopy(selected)}
+                className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] text-[var(--morf-text-secondary)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+                title="保存一份可编辑的自定义副本"
+              >
+                <Save size={11.5} aria-hidden />
+                另存副本
+              </button>
+              {builtinIds.includes(selected.id) ? null : (
+                <button
+                  type="button"
+                  onClick={() => void deletePreset(selected.id)}
+                  className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] text-[var(--morf-text-muted)] hover:border-[var(--morf-danger)]/40 hover:text-[var(--morf-danger)]"
+                >
+                  <Trash2 size={11.5} aria-hidden />
+                  删除
+                </button>
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        {/* Import / Export bar */}
+        <div className="flex shrink-0 items-center justify-between border-t border-[var(--morf-border)] px-3.5 py-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void onExport()}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+            >
+              <Download size={12} aria-hidden />
+              导出 JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImport((value) => !value)}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+            >
+              <Upload size={12} aria-hidden />
+              导入 JSON
+            </button>
+          </div>
+          <span className="text-[10.5px] text-[var(--morf-text-muted)]">离线可用 · morf-preset-v1</span>
+        </div>
+
+        {showImport ? (
+          <div className="shrink-0 space-y-2 border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] p-3">
+            <textarea
+              value={importText}
+              onChange={(event) => setImportText(event.target.value)}
+              rows={4}
+              placeholder="粘贴导出的预设 JSON 内容…"
+              className="morf-scroll w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-2 font-mono text-[11px] text-[var(--morf-text)]"
+            />
+            <button
+              type="button"
+              onClick={() => void onImport()}
+              disabled={importText.trim().length === 0}
+              className="rounded-md bg-[var(--morf-accent)] px-3 py-1 text-[11px] font-medium text-[var(--morf-accent-contrast)] disabled:opacity-40"
+            >
+              确认导入预设
+            </button>
+          </div>
+        ) : null}
+      </aside>
+    </div>
   );
 }
