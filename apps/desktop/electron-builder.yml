@@ -1,0 +1,30 @@
+appId: dev.morf.desktop
+productName: Morf
+asar: true
+directories:
+  buildResources: build
+  output: dist
+files:
+  - out/**/*
+  - package.json
+  - "!node_modules/**/*"
+asarUnpack: []
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  artifactName: Morf-${version}-Setup-${arch}.${ext}
+portable:
+  artifactName: Morf-${version}-Portable-${arch}.${ext}

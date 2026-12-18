@@ -10,6 +10,17 @@ export type {
   ExecOptions,
   ExecResult,
 } from './env/index.js';
+export {
+  downloadFfmpegBinaries,
+  normalizeZipEntryPath,
+  FfmpegDownloadError,
+  DEFAULT_FFMPEG_DOWNLOAD_URL,
+} from './env/downloader.js';
+export type {
+  DownloadFfmpegOptions,
+  FfmpegDownloadProgress,
+  FfmpegDownloadStage,
+} from './env/downloader.js';
 
 /* Media probing */
 export {

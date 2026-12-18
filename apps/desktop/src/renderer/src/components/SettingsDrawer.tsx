@@ -1,6 +1,7 @@
 import {
   CheckCircle2,
   Cpu,
+  Download,
   Eye,
   EyeOff,
   FolderOpen,
@@ -21,6 +22,7 @@ import { useEffect, useState } from 'react';
 import type { ProviderConfig } from '@morf/core';
 
 import type { AppConfig, ThemeMode } from '../../../shared/channels';
+import { formatBytes } from '../lib/format';
 import { useMorfStore } from '../store/useMorfStore';
 
 function ProviderCard({ provider }: { provider: ProviderConfig }): React.JSX.Element {
@@ -216,6 +218,9 @@ export function SettingsDrawer(): React.JSX.Element | null {
   const updateSettings = useMorfStore((state) => state.updateSettings);
   const refreshEnvironment = useMorfStore((state) => state.refreshEnvironment);
   const pushNotice = useMorfStore((state) => state.pushNotice);
+  const downloadFfmpeg = useMorfStore((state) => state.downloadFfmpeg);
+  const cancelFfmpegDownload = useMorfStore((state) => state.cancelFfmpegDownload);
+  const download = environment.download;
 
   const [customDirDraft, setCustomDirDraft] = useState(settings.config?.customOutputDir ?? '');
   useEffect(() => {
@@ -485,6 +490,67 @@ export function SettingsDrawer(): React.JSX.Element | null {
                 </div>
 
                 <div className="space-y-2.5 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-3">
+                  {/* Managed FFmpeg download */}
+                  <div className="space-y-1.5 border-b border-[var(--morf-border)] pb-2.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void downloadFfmpeg()}
+                        disabled={download.active || envLoading}
+                        className="flex items-center gap-1 rounded-md border border-[var(--morf-accent)]/45 bg-[var(--morf-accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--morf-accent)] transition-colors hover:bg-[var(--morf-accent)] hover:text-[var(--morf-accent-contrast)] disabled:opacity-50"
+                        data-testid="settings-download-ffmpeg"
+                      >
+                        {download.active ? (
+                          <LoaderCircle size={11} className="animate-spin" aria-hidden />
+                        ) : (
+                          <Download size={11} aria-hidden />
+                        )}
+                        {download.active ? '正在下载托管版 FFmpeg…' : '下载托管版 FFmpeg'}
+                      </button>
+                      {download.active ? (
+                        <button
+                          type="button"
+                          onClick={() => void cancelFfmpegDownload()}
+                          className="rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+                        >
+                          取消
+                        </button>
+                      ) : null}
+                      <span className="text-[10.5px] text-[var(--morf-text-muted)]">
+                        下载并校验后自动安装到应用托管目录
+                      </span>
+                    </div>
+                    {download.active || download.progress ? (
+                      <div className="space-y-1" data-testid="settings-download-progress">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--morf-surface)]">
+                          {download.progress?.percent !== null &&
+                          download.progress?.percent !== undefined ? (
+                            <div
+                              className="h-full rounded-full bg-[var(--morf-accent)] transition-[width] duration-200"
+                              style={{
+                                width: `${Math.min(100, Math.max(0, download.progress.percent))}%`,
+                              }}
+                            />
+                          ) : (
+                            <div className="morf-progress-indeterminate h-full w-full" />
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[10.5px] text-[var(--morf-text-muted)]">
+                          <span className="truncate">{download.progress?.message ?? ''}</span>
+                          <span className="tabular-nums shrink-0">
+                            {download.progress?.percent !== null &&
+                            download.progress?.percent !== undefined
+                              ? `${download.progress.percent}%`
+                              : formatBytes(download.progress?.receivedBytes ?? 0)}
+                          </span>
+                        </div>
+                      </div>
+                    ) : null}
+                    {download.error ? (
+                      <p className="text-[10.5px] text-[var(--morf-danger)]">{download.error}</p>
+                    ) : null}
+                  </div>
+
                   {/* Live binary status */}
                   <div className="space-y-1 text-[11px]">
                     <div className="flex items-center justify-between gap-2">

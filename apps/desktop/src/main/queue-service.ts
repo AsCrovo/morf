@@ -5,6 +5,7 @@ import {
   createProvider,
   discoverBinaries,
   detectHardwareCapabilities,
+  downloadFfmpegBinaries,
   generatePlan,
   probeMedia,
   proposeRepair,
@@ -16,7 +17,9 @@ import {
 import type {
   BinaryDiscoveryResult,
   ConflictPolicy,
+  DownloadFfmpegOptions,
   ExecutionPlan,
+  FfmpegDownloadProgress,
   GuardedJob,
   HardwareCapabilityReport,
   JobQueueOptions,
@@ -31,6 +34,7 @@ import type {
 
 import type {
   EnvDetectResult,
+  EnvDownloadFfmpegResult,
   MediaProbeResult,
   PlanRepairResult,
   QueueEnqueueResult,
@@ -45,12 +49,29 @@ import type { PresetStore } from './preset-store';
 import type { SecretStore } from './secret-store';
 import { expandMediaPaths } from './media-scanner';
 
+/** Managed bin directory defaults next to the config store's user data dir. */
+function defaultManagedBinDir(configStore: ConfigStore): string {
+  const configPath = (configStore as { filePath?: string }).filePath;
+  if (typeof configPath === 'string' && configPath.length > 0) {
+    return path.join(path.dirname(configPath), 'bin');
+  }
+  return path.join(process.cwd(), 'morf-ffmpeg-bin');
+}
+
 export interface QueueServiceDeps {
   configStore: ConfigStore;
   secretStore: SecretStore;
   presetStore: PresetStore;
   /** Optional fetch override for deterministic tests. */
   fetchImpl?: typeof fetch;
+  /** Managed directory for downloaded FFmpeg binaries (`<userData>/bin`). */
+  managedBinDir?: string;
+  /** Test seam injecting a fake downloader implementation. */
+  downloadFfmpegImpl?: typeof downloadFfmpegBinaries;
+  /** Test seam replacing post-extract `-version` binary verification. */
+  verifyDownloadedBinaries?: (targetDir: string) => Promise<BinaryDiscoveryResult>;
+  /** Test seam replacing environment binary discovery. */
+  discoverBinariesImpl?: typeof discoverBinaries;
 }
 
 export interface RuntimeEnvironment {
@@ -61,6 +82,7 @@ export interface RuntimeEnvironment {
 
 export type QueueBroadcaster = (event: QueueEvent) => void;
 export type SnapshotBroadcaster = (snapshot: QueueSnapshot) => void;
+export type DownloadProgressBroadcaster = (event: FfmpegDownloadProgress) => void;
 
 const ACTIVE_STATES = new Set(['queued', 'running', 'verifying', 'repairing']);
 
@@ -87,9 +109,16 @@ export class QueueService {
   private readonly secretStore: SecretStore;
   private readonly presetStore: PresetStore;
   private readonly fetchImpl: typeof fetch;
+  readonly managedBinDir: string;
+  private readonly downloadFfmpegImpl: typeof downloadFfmpegBinaries;
+  private readonly verifyDownloadedBinaries: ((targetDir: string) => Promise<BinaryDiscoveryResult>) | undefined;
+  private readonly discoverBinariesImpl: typeof discoverBinaries;
 
   private envCache: RuntimeEnvironment | null = null;
   private envPromise: Promise<RuntimeEnvironment> | null = null;
+  private activeDownload: AbortController | null = null;
+  private downloadInFlight = false;
+  private readonly downloadProgressListeners = new Set<DownloadProgressBroadcaster>();
 
   private queue: JobQueue | null = null;
   private queueUnsubscribe: (() => void) | null = null;
@@ -111,6 +140,10 @@ export class QueueService {
     this.secretStore = deps.secretStore;
     this.presetStore = deps.presetStore;
     this.fetchImpl = deps.fetchImpl ?? fetch;
+    this.managedBinDir = deps.managedBinDir ?? defaultManagedBinDir(deps.configStore);
+    this.downloadFfmpegImpl = deps.downloadFfmpegImpl ?? downloadFfmpegBinaries;
+    this.verifyDownloadedBinaries = deps.verifyDownloadedBinaries;
+    this.discoverBinariesImpl = deps.discoverBinariesImpl ?? discoverBinaries;
   }
 
   /* ---------------------------------------------------------------------- */
@@ -137,9 +170,10 @@ export class QueueService {
 
   private async runDetection(): Promise<RuntimeEnvironment> {
     const config = this.configStore.get();
-    const binaries = await discoverBinaries({
+    const binaries = await this.discoverBinariesImpl({
       ...(config.ffmpegPath.trim().length > 0 ? { ffmpegPath: config.ffmpegPath.trim() } : {}),
       ...(config.ffprobePath.trim().length > 0 ? { ffprobePath: config.ffprobePath.trim() } : {}),
+      managedBinDir: this.managedBinDir,
     });
     let hardware: HardwareCapabilityReport | null = null;
     if (binaries.ffmpeg) {
@@ -158,6 +192,102 @@ export class QueueService {
   invalidateEnvironment(): void {
     this.envCache = null;
     this.envPromise = null;
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Managed FFmpeg download                                                */
+  /* ---------------------------------------------------------------------- */
+
+  subscribeDownloadProgress(listener: DownloadProgressBroadcaster): () => void {
+    this.downloadProgressListeners.add(listener);
+    return () => this.downloadProgressListeners.delete(listener);
+  }
+
+  private emitDownloadProgress(event: FfmpegDownloadProgress): void {
+    for (const listener of this.downloadProgressListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Renderer listeners must never break the download.
+      }
+    }
+  }
+
+  isDownloadingFfmpeg(): boolean {
+    return this.downloadInFlight;
+  }
+
+  /**
+   * Download managed FFmpeg + FFprobe into `managedBinDir`, then refresh
+   * environment discovery and hardware capability detection automatically.
+   */
+  async downloadFfmpeg(input: {
+    url?: string | undefined;
+    expectedSha256?: string | undefined;
+  }): Promise<IpcResult<EnvDownloadFfmpegResult>> {
+    if (this.disposed) return ipcErr('APP_DISPOSED', 'Application is shutting down.');
+    if (this.downloadInFlight) {
+      return ipcErr('DOWNLOAD_IN_PROGRESS', '托管版 FFmpeg 正在下载中，请等待完成或先取消。');
+    }
+    const controller = new AbortController();
+    this.activeDownload = controller;
+    this.downloadInFlight = true;
+    try {
+      const options: DownloadFfmpegOptions = {
+        targetDir: this.managedBinDir,
+        signal: controller.signal,
+        onProgress: (event) => this.emitDownloadProgress(event),
+        ...(input.url !== undefined && input.url.trim().length > 0 ? { url: input.url.trim() } : {}),
+        ...(input.expectedSha256 !== undefined && input.expectedSha256.trim().length > 0
+          ? { expectedSha256: input.expectedSha256.trim() }
+          : {}),
+        ...(this.verifyDownloadedBinaries ? { verifyBinaries: this.verifyDownloadedBinaries } : {}),
+      };
+      const downloaded = await this.downloadFfmpegImpl(options);
+      if (controller.signal.aborted) {
+        throw Object.assign(new Error('FFmpeg download was canceled.'), { name: 'AbortError' });
+      }
+      // Persist the managed paths when the caller has no explicit overrides, so
+      // settings and future detections resolve the downloaded binaries cleanly.
+      const current = this.configStore.get();
+      const patch: { ffmpegPath?: string; ffprobePath?: string } = {};
+      if (downloaded.ffmpeg && current.ffmpegPath.trim().length === 0) {
+        patch.ffmpegPath = downloaded.ffmpeg.path;
+      }
+      if (downloaded.ffprobe && current.ffprobePath.trim().length === 0) {
+        patch.ffprobePath = downloaded.ffprobe.path;
+      }
+      if (Object.keys(patch).length > 0) {
+        try {
+          this.configStore.update(patch);
+        } catch {
+          // Detection still works directly from the managed bin directory.
+        }
+      }
+      this.invalidateEnvironment();
+      const env = await this.detectEnvironment(true);
+      return ipcOk({ binaries: env.binaries, hardware: env.hardware });
+    } catch (error) {
+      const name = (error as { name?: string }).name;
+      if (name === 'AbortError' || controller.signal.aborted) {
+        return ipcErr('DOWNLOAD_CANCELED', '已取消 FFmpeg 下载。');
+      }
+      return ipcErr(
+        'DOWNLOAD_FAILED',
+        error instanceof Error ? error.message : String(error),
+      );
+    } finally {
+      if (this.activeDownload === controller) this.activeDownload = null;
+      this.downloadInFlight = false;
+    }
+  }
+
+  /** Abort an in-flight FFmpeg download. Returns whether one was active. */
+  cancelDownload(): IpcResult<{ canceled: boolean }> {
+    const controller = this.activeDownload;
+    if (!controller || controller.signal.aborted) return ipcOk({ canceled: false });
+    controller.abort();
+    return ipcOk({ canceled: true });
   }
 
   private async requireBinaries(): Promise<{ ffmpegPath: string; ffprobePath: string }> {
@@ -795,6 +925,15 @@ export class QueueService {
   async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.activeDownload) {
+      try {
+        this.activeDownload.abort();
+      } catch {
+        // ignore
+      }
+      this.activeDownload = null;
+    }
+    this.downloadProgressListeners.clear();
     if (this.queueUnsubscribe) {
       try {
         this.queueUnsubscribe();

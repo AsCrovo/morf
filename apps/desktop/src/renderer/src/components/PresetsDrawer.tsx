@@ -21,9 +21,9 @@ export function PresetsDrawer(): React.JSX.Element | null {
   const renderSelectedPreset = useMorfStore((state) => state.renderSelectedPreset);
   const savePreset = useMorfStore((state) => state.savePreset);
   const deletePreset = useMorfStore((state) => state.deletePreset);
-  const exportPresets = useMorfStore((state) => state.exportPresets);
+  const exportPresetsToFile = useMorfStore((state) => state.exportPresetsToFile);
+  const importPresetsFromFile = useMorfStore((state) => state.importPresetsFromFile);
   const importPresets = useMorfStore((state) => state.importPresets);
-  const pushNotice = useMorfStore((state) => state.pushNotice);
 
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [importText, setImportText] = useState('');
@@ -63,18 +63,15 @@ export function PresetsDrawer(): React.JSX.Element | null {
   };
 
   const onExport = async (): Promise<void> => {
-    const json = await exportPresets(selectedPresetId ? [selectedPresetId] : undefined);
-    if (json) {
-      try {
-        await navigator.clipboard.writeText(json);
-        pushNotice('success', '预设 JSON 已复制到剪贴板。');
-      } catch {
-        pushNotice('info', '已生成预设 JSON（当前环境剪贴板不可用）。');
-      }
-    }
+    await exportPresetsToFile(selectedPresetId ? [selectedPresetId] : undefined);
   };
 
-  const onImport = async (): Promise<void> => {
+  const onImportFile = async (): Promise<void> => {
+    const ok = await importPresetsFromFile();
+    if (ok) setShowImport(false);
+  };
+
+  const onImportText = async (): Promise<void> => {
     if (importText.trim().length === 0) return;
     const ok = await importPresets(importText);
     if (ok) {
@@ -291,17 +288,27 @@ export function PresetsDrawer(): React.JSX.Element | null {
               type="button"
               onClick={() => void onExport()}
               className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+              data-testid="preset-export-file"
             >
               <Download size={12} aria-hidden />
               导出 JSON
             </button>
             <button
               type="button"
-              onClick={() => setShowImport((value) => !value)}
+              onClick={() => void onImportFile()}
               className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+              data-testid="preset-import-file"
             >
               <Upload size={12} aria-hidden />
               导入 JSON
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowImport((value) => !value)}
+              className="rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+              aria-expanded={showImport}
+            >
+              {showImport ? '收起粘贴' : '粘贴导入'}
             </button>
           </div>
           <span className="text-[10.5px] text-[var(--morf-text-muted)]">离线可用 · morf-preset-v1</span>
@@ -316,14 +323,23 @@ export function PresetsDrawer(): React.JSX.Element | null {
               placeholder="粘贴导出的预设 JSON 内容…"
               className="morf-scroll w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-2 font-mono text-[11px] text-[var(--morf-text)]"
             />
-            <button
-              type="button"
-              onClick={() => void onImport()}
-              disabled={importText.trim().length === 0}
-              className="rounded-md bg-[var(--morf-accent)] px-3 py-1 text-[11px] font-medium text-[var(--morf-accent-contrast)] disabled:opacity-40"
-            >
-              确认导入预设
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void onImportText()}
+                disabled={importText.trim().length === 0}
+                className="rounded-md bg-[var(--morf-accent)] px-3 py-1 text-[11px] font-medium text-[var(--morf-accent-contrast)] disabled:opacity-40"
+              >
+                确认导入预设
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowImport(false)}
+                className="rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-muted)] hover:text-[var(--morf-text)]"
+              >
+                取消
+              </button>
+            </div>
           </div>
         ) : null}
       </aside>

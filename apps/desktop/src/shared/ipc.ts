@@ -91,6 +91,29 @@ export const EnvDetectInputSchema = z
   .object({ forceRefresh: z.boolean().optional() })
   .strict();
 
+export const EnvDownloadFfmpegInputSchema = z
+  .object({
+    url: z
+      .string()
+      .trim()
+      .min(1)
+      .refine((value) => {
+        try {
+          const parsed = new URL(value);
+          return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+        } catch {
+          return false;
+        }
+      }, 'Must be a valid http(s) URL')
+      .optional(),
+    expectedSha256: z
+      .string()
+      .trim()
+      .regex(/^[a-fA-F0-9]{64}$/, 'Expected SHA-256 must be 64 hex characters')
+      .optional(),
+  })
+  .strict();
+
 export const MediaExpandPathsInputSchema = z
   .object({ paths: z.array(z.string().min(1)).min(1) })
   .strict();
@@ -128,6 +151,7 @@ export const QueueEmptyInputSchema = z.object({}).strict().optional();
 export const PresetSaveInputSchema = z.object({ preset: PresetTemplateSchema }).strict();
 export const PresetDeleteInputSchema = z.object({ id: z.string().min(1) }).strict();
 export const PresetExportInputSchema = z.object({ ids: z.array(z.string().min(1)).optional() }).strict();
+export const PresetExportFileInputSchema = PresetExportInputSchema;
 export const PresetImportInputSchema = z.object({ json: z.string().min(2) }).strict();
 export const PresetRenderInputSchema = z
   .object({

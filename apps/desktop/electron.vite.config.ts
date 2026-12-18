@@ -34,9 +34,10 @@ function productionCspMeta(): Plugin {
 
 export default defineConfig({
   main: {
-    // Bundle the workspace ESM package @morf/core directly into the CJS main
-    // bundle so the built app never needs runtime workspace resolution.
-    plugins: [externalizeDepsPlugin({ exclude: ['@morf/core'] })],
+    // Bundle `@morf/core` (and its zod/adm-zip runtime) directly into the CJS
+    // main bundle so packaged `asar` builds never resolve workspace packages
+    // or depend on hoisted `node_modules` at runtime.
+    plugins: [externalizeDepsPlugin({ exclude: ['@morf/core', 'zod', 'adm-zip'] })],
     build: {
       outDir: 'out/main',
       rollupOptions: {

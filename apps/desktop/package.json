@@ -4,13 +4,15 @@
   "private": true,
   "description": "Morf desktop workbench — Electron shell, typed IPC, local stores, and React renderer",
   "license": "MIT",
+  "author": "Morf",
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "start": "electron-vite preview"
+    "start": "electron-vite preview",
+    "dist:win": "electron-builder --win --x64"
   },
   "dependencies": {
     "@morf/core": "workspace:*",
@@ -25,6 +27,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^5.2.0",
     "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

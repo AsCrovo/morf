@@ -4,6 +4,7 @@ import type {
   BinaryDiscoveryResult,
   ConflictPolicy,
   ExecutionPlan,
+  FfmpegDownloadProgress,
   HardwareCapabilityReport,
   MediaProbeSummary,
   PresetTemplate,
@@ -41,6 +42,13 @@ export interface EnvironmentState {
   loading: boolean;
   error: string | null;
   lastDetectedAt: number | null;
+  download: FfmpegDownloadState;
+}
+
+export interface FfmpegDownloadState {
+  active: boolean;
+  progress: FfmpegDownloadProgress | null;
+  error: string | null;
 }
 
 export interface MediaPoolState {
@@ -112,6 +120,9 @@ export interface MorfStoreState {
 
   bootstrap: () => Promise<void>;
   refreshEnvironment: (forceRefresh?: boolean) => Promise<void>;
+  downloadFfmpeg: () => Promise<void>;
+  cancelFfmpegDownload: () => Promise<void>;
+  handleDownloadProgress: (event: FfmpegDownloadProgress) => void;
 
   addPaths: (paths: string[]) => Promise<void>;
   pickFiles: () => Promise<void>;
@@ -146,6 +157,8 @@ export interface MorfStoreState {
   deletePreset: (id: string) => Promise<boolean>;
   exportPresets: (ids?: string[]) => Promise<string | null>;
   importPresets: (json: string) => Promise<boolean>;
+  exportPresetsToFile: (ids?: string[]) => Promise<string | null>;
+  importPresetsFromFile: () => Promise<boolean>;
   renderSelectedPreset: () => Promise<void>;
 
   loadSettings: () => Promise<void>;
@@ -172,6 +185,7 @@ export interface MorfStoreState {
 let noticeSequence = 0;
 let queueUnsubscribe: (() => void) | null = null;
 let snapshotUnsubscribe: (() => void) | null = null;
+let downloadProgressUnsubscribe: (() => void) | null = null;
 
 function api(): Window['morf'] {
   if (typeof window === 'undefined' || !window.morf) {
@@ -204,6 +218,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     loading: false,
     error: null,
     lastDetectedAt: null,
+    download: { active: false, progress: null, error: null },
   },
   media: { files: [], probing: false, error: null },
   prompt: {
@@ -273,6 +288,11 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         get().handleQueueSnapshot(snapshot.jobs, snapshot.paused, snapshot.activeCount);
       });
     }
+    if (!downloadProgressUnsubscribe) {
+      downloadProgressUnsubscribe = bridge.env.onDownloadProgress((event) => {
+        get().handleDownloadProgress(event);
+      });
+    }
     if (typeof window !== 'undefined' && window.matchMedia) {
       window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
         if (get().ui.theme === 'system') get().applyTheme();
@@ -306,6 +326,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
       }
       set((state) => ({
         environment: {
+          ...state.environment,
           binaries: result.data.binaries,
           hardware: result.data.hardware,
           loading: false,
@@ -315,6 +336,126 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
       }));
     } catch (error) {
       set((state) => ({ environment: { ...state.environment, loading: false, error: errText(error) } }));
+    }
+  },
+
+  handleDownloadProgress: (event: FfmpegDownloadProgress) => {
+    set((state) => {
+      if (event.stage === 'error') {
+        return {
+          environment: {
+            ...state.environment,
+            download: { active: false, progress: event, error: event.message },
+          },
+        };
+      }
+      return {
+        environment: {
+          ...state.environment,
+          download: {
+            active: event.stage === 'done' ? false : true,
+            progress: event,
+            error: null,
+          },
+        },
+      };
+    });
+  },
+
+  downloadFfmpeg: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    if (get().environment.download.active) return;
+    set((state) => ({
+      environment: {
+        ...state.environment,
+        download: {
+          active: true,
+          progress: {
+            stage: 'downloading',
+            percent: 0,
+            receivedBytes: 0,
+            totalBytes: null,
+            message: '准备下载托管版 FFmpeg…',
+          },
+          error: null,
+        },
+      },
+    }));
+    try {
+      const result = await api().env.downloadFfmpeg({});
+      if (!result.ok) {
+        if (result.error.code === 'DOWNLOAD_CANCELED') {
+          set((state) => ({
+            environment: {
+              ...state.environment,
+              download: { active: false, progress: null, error: null },
+            },
+          }));
+          get().pushNotice('info', '已取消 FFmpeg 下载。');
+          return;
+        }
+        set((state) => ({
+          environment: {
+            ...state.environment,
+            download: {
+              active: false,
+              progress: state.environment.download.progress,
+              error: result.error.message,
+            },
+          },
+        }));
+        get().pushNotice('error', `下载 FFmpeg 失败：${result.error.message}`);
+        return;
+      }
+      set((state) => ({
+        environment: {
+          ...state.environment,
+          binaries: result.data.binaries,
+          hardware: result.data.hardware,
+          loading: false,
+          error: null,
+          lastDetectedAt: Date.now(),
+          download: {
+            active: false,
+            progress: {
+              stage: 'done',
+              percent: 100,
+              receivedBytes: state.environment.download.progress?.receivedBytes ?? 0,
+              totalBytes: state.environment.download.progress?.totalBytes ?? null,
+              message: '托管版 FFmpeg 已就绪。',
+            },
+            error: null,
+          },
+        },
+      }));
+      get().pushNotice('success', '托管版 FFmpeg 与 FFprobe 下载并验证完成。');
+      // Refresh settings so the managed binary paths show up in the drawers.
+      await get().loadSettings();
+    } catch (error) {
+      const message = errText(error);
+      set((state) => ({
+        environment: {
+          ...state.environment,
+          download: {
+            active: false,
+            progress: state.environment.download.progress,
+            error: message,
+          },
+        },
+      }));
+      get().pushNotice('error', `下载 FFmpeg 失败：${message}`);
+    }
+  },
+
+  cancelFfmpegDownload: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    try {
+      const result = await api().env.cancelDownload();
+      if (result.ok && result.data.canceled) {
+        get().pushNotice('info', '正在取消 FFmpeg 下载…');
+      }
+    } catch (error) {
+      get().pushNotice('error', errText(error));
     }
   },
 
@@ -842,6 +983,44 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
       }
       set((s) => ({ presets: { ...s.presets, presets: result.data.presets } }));
       get().pushNotice('success', `已导入 ${result.data.importedCount} 个预设。`);
+      return true;
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+      return false;
+    }
+  },
+
+  exportPresetsToFile: async (ids?: string[]) => {
+    if (typeof window === 'undefined' || !window.morf) return null;
+    try {
+      const result = await api().presets.exportFile(ids ? { ids } : {});
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return null;
+      }
+      if (!result.data.savedPath) {
+        get().pushNotice('info', '已取消导出预设文件。');
+        return null;
+      }
+      get().pushNotice('success', `预设已导出到 ${result.data.savedPath}`);
+      return result.data.savedPath;
+    } catch (error) {
+      get().pushNotice('error', errText(error));
+      return null;
+    }
+  },
+
+  importPresetsFromFile: async () => {
+    if (typeof window === 'undefined' || !window.morf) return false;
+    try {
+      const result = await api().presets.importFile();
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return false;
+      }
+      if (result.data.canceled) return false;
+      set((s) => ({ presets: { ...s.presets, presets: result.data.presets, error: null } }));
+      get().pushNotice('success', `已从文件导入 ${result.data.importedCount} 个预设。`);
       return true;
     } catch (error) {
       get().pushNotice('error', errText(error));

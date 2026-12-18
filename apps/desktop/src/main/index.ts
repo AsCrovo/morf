@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 import { BrowserWindow, app, safeStorage, session, shell } from 'electron';
@@ -11,6 +12,35 @@ import { QueueService } from './queue-service';
 import { SecretStore } from './secret-store';
 
 const isDev = !app.isPackaged && Boolean(process.env['ELECTRON_RENDERER_URL']);
+
+/**
+ * Resolve the packaged/source application icon for the BrowserWindow. In a
+ * packaged `asar` build `app.isPackaged` is true and build resources are
+ * available through `process.resourcesPath` (extraResources) or the asar root.
+ */
+function resolveWindowIcon(): string | undefined {
+  const candidates = app.isPackaged
+    ? [
+        path.join(process.resourcesPath, 'icon.png'),
+        path.join(process.resourcesPath, 'build', 'icon.png'),
+        path.join(app.getAppPath(), 'build', 'icon.png'),
+        path.join(__dirname, '../../build/icon.png'),
+      ]
+    : [
+        path.join(__dirname, '../../build/icon.png'),
+        path.join(__dirname, '../../../build/icon.png'),
+        path.join(app.getAppPath(), 'build', 'icon.png'),
+        path.join(process.cwd(), 'apps/desktop/build/icon.png'),
+      ];
+  for (const candidate of candidates) {
+    try {
+      if (existsSync(candidate)) return candidate;
+    } catch {
+      // ignore unreadable candidate
+    }
+  }
+  return undefined;
+}
 
 const PRODUCTION_CSP = [
   "default-src 'self'",
@@ -40,6 +70,7 @@ let mainWindow: BrowserWindow | null = null;
 let queueService: QueueService | null = null;
 
 function createWindow(): BrowserWindow {
+  const iconPath = resolveWindowIcon();
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -48,6 +79,7 @@ function createWindow(): BrowserWindow {
     show: false,
     backgroundColor: '#0b0d12',
     title: 'Morf',
+    ...(iconPath ? { icon: iconPath } : {}),
     titleBarStyle: 'hidden',
     autoHideMenuBar: true,
     webPreferences: {
@@ -155,7 +187,12 @@ async function bootstrap(): Promise<void> {
   });
 
   const presetStore = new PresetStore({ userDataDir });
-  const service = new QueueService({ configStore, secretStore, presetStore });
+  const service = new QueueService({
+    configStore,
+    secretStore,
+    presetStore,
+    managedBinDir: path.join(userDataDir, 'bin'),
+  });
   queueService = service;
 
   service.subscribeQueueEvents((event) => {
@@ -163,6 +200,9 @@ async function bootstrap(): Promise<void> {
   });
   service.subscribeSnapshots((snapshot) => {
     broadcast(IPC_CHANNELS.queueSnapshotEvent, snapshot);
+  });
+  service.subscribeDownloadProgress((event) => {
+    broadcast(IPC_CHANNELS.envDownloadProgress, event);
   });
 
   registerIpcHandlers({

@@ -378,8 +378,7 @@ describe('QueueService environment & queue lifecycle', () => {
     if (!after.ok) expect(after.error.code).toBe('QUEUE_DISPOSED');
   });
 
-  it('archives finished jobs and keeps pause intent across an idle settings rebind', async () => {
-    const service = makeService();
+  it('archives finished jobs and keeps pause intent across an idle settings rebind', async () => {    const service = makeService();
     const firstEnqueue = await service.enqueue({
       plan: validPlan('archive-job-1'),
       inputPaths: [path.join(tempDir, 'missing-input.mp4')],
@@ -426,6 +425,72 @@ describe('QueueService environment & queue lifecycle', () => {
     const cleared = await service.clearFinished();
     expect(cleared.ok).toBe(true);
     if (cleared.ok) expect(cleared.data.jobs).toHaveLength(0);
+    await service.dispose();
+  });
+});
+
+describe('QueueService managed FFmpeg download', () => {
+  it('returns DOWNLOAD_FAILED when the downloader fails and exposes cancel when idle', async () => {
+    const managedBinDir = path.join(tempDir, 'bin-dl');
+    const service = new QueueService({
+      configStore,
+      secretStore,
+      presetStore,
+      managedBinDir,
+      downloadFfmpegImpl: (async () => {
+        throw new Error('network unreachable');
+      }) as never,
+    });
+    expect(service.isDownloadingFfmpeg()).toBe(false);
+    expect(service.cancelDownload()).toEqual({ ok: true, data: { canceled: false } });
+
+    const failed = await service.downloadFfmpeg({});
+    expect(failed.ok).toBe(false);
+    if (!failed.ok) {
+      expect(failed.error.code).toBe('DOWNLOAD_FAILED');
+      expect(failed.error.message).toContain('network unreachable');
+    }
+    expect(service.isDownloadingFfmpeg()).toBe(false);
+    await service.dispose();
+  });
+
+  it('reports DOWNLOAD_IN_PROGRESS while a download is active and cancels it cleanly', async () => {
+    const managedBinDir = path.join(tempDir, 'bin-cancel');
+    let started: () => void = () => {};
+    const startedPromise = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const service = new QueueService({
+      configStore,
+      secretStore,
+      presetStore,
+      managedBinDir,
+      downloadFfmpegImpl: (async (downloadOptions: { signal?: AbortSignal }) => {
+        started();
+        await new Promise<void>((_resolve, reject) => {
+          downloadOptions.signal?.addEventListener('abort', () => {
+            reject(Object.assign(new Error('canceled'), { name: 'AbortError' }));
+          });
+        });
+        throw new Error('unreachable');
+      }) as never,
+    });
+
+    const first = service.downloadFfmpeg({});
+    await startedPromise;
+    expect(service.isDownloadingFfmpeg()).toBe(true);
+
+    const concurrent = await service.downloadFfmpeg({});
+    expect(concurrent.ok).toBe(false);
+    if (!concurrent.ok) expect(concurrent.error.code).toBe('DOWNLOAD_IN_PROGRESS');
+
+    const cancel = service.cancelDownload();
+    expect(cancel).toEqual({ ok: true, data: { canceled: true } });
+
+    const canceled = await first;
+    expect(canceled.ok).toBe(false);
+    if (!canceled.ok) expect(canceled.error.code).toBe('DOWNLOAD_CANCELED');
+    expect(service.isDownloadingFfmpeg()).toBe(false);
     await service.dispose();
   });
 });

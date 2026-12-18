@@ -8,6 +8,7 @@ import type {
   BinaryDiscoveryResult,
   ConflictPolicy,
   ExecutionPlan,
+  FfmpegDownloadProgress,
   HardwareCapabilityReport,
   MediaProbeSummary,
   PresetTemplate,
@@ -17,7 +18,7 @@ import type {
   RepairProposal,
 } from '@morf/core';
 
-export type { QueueEvent, QueueJobRecord } from '@morf/core';
+export type { FfmpegDownloadProgress, QueueEvent, QueueJobRecord } from '@morf/core';
 
 /* -------------------------------------------------------------------------- */
 /* Canonical channel names                                                    */
@@ -25,6 +26,9 @@ export type { QueueEvent, QueueJobRecord } from '@morf/core';
 
 export const IPC_CHANNELS = {
   envDetect: 'env:detect',
+  envDownloadFfmpeg: 'env:downloadFfmpeg',
+  envCancelDownload: 'env:cancelDownload',
+  envDownloadProgress: 'env:downloadProgress',
 
   mediaExpandPaths: 'media:expandPaths',
   mediaProbe: 'media:probe',
@@ -48,6 +52,8 @@ export const IPC_CHANNELS = {
   presetDelete: 'preset:delete',
   presetExport: 'preset:export',
   presetImport: 'preset:import',
+  presetExportFile: 'preset:exportFile',
+  presetImportFile: 'preset:importFile',
   presetRender: 'preset:render',
 
   settingsGet: 'settings:get',
@@ -129,6 +135,20 @@ export interface EnvDetectResult {
   binaries: BinaryDiscoveryResult;
   hardware: HardwareCapabilityReport | null;
 }
+
+export interface EnvDownloadFfmpegInput {
+  url?: string;
+  expectedSha256?: string;
+}
+
+export type EnvDownloadFfmpegResult = EnvDetectResult;
+
+export interface EnvCancelDownloadResult {
+  canceled: boolean;
+}
+
+/** Main -> renderer push payload for `env:downloadProgress`. */
+export type EnvDownloadProgressPush = FfmpegDownloadProgress;
 
 export interface MediaExpandPathsInput {
   paths: string[];
@@ -244,6 +264,16 @@ export interface PresetImportResult {
   presets: PresetTemplate[];
 }
 
+export interface PresetExportFileResult {
+  savedPath: string | null;
+}
+
+export interface PresetImportFileResult {
+  importedCount: number;
+  presets: PresetTemplate[];
+  canceled?: boolean;
+}
+
 export interface PresetRenderInput {
   presetId: string;
   inputPaths: string[];
@@ -330,6 +360,10 @@ export interface WindowIsMaximizedResult {
 export interface MorfApi {
   env: {
     detect(input?: EnvDetectInput): Promise<IpcResult<EnvDetectResult>>;
+    downloadFfmpeg(input?: EnvDownloadFfmpegInput): Promise<IpcResult<EnvDownloadFfmpegResult>>;
+    cancelDownload(): Promise<IpcResult<EnvCancelDownloadResult>>;
+    /** Subscribe to FFmpeg download progress push events. Returns an unsubscribe function. */
+    onDownloadProgress(listener: (event: EnvDownloadProgressPush) => void): () => void;
   };
   media: {
     expandPaths(input: MediaExpandPathsInput): Promise<IpcResult<MediaExpandPathsResult>>;
@@ -359,6 +393,8 @@ export interface MorfApi {
     remove(input: PresetDeleteInput): Promise<IpcResult<PresetTemplate[]>>;
     export(input?: PresetExportInput): Promise<IpcResult<PresetExportResult>>;
     import(input: PresetImportInput): Promise<IpcResult<PresetImportResult>>;
+    exportFile(input?: PresetExportInput): Promise<IpcResult<PresetExportFileResult>>;
+    importFile(): Promise<IpcResult<PresetImportFileResult>>;
     render(input: PresetRenderInput): Promise<IpcResult<ExecutionPlan>>;
   };
   settings: {
@@ -392,3 +428,6 @@ export type QueueEventPush = QueueEvent;
 
 /** Event payload for the main -> renderer snapshot push channel. */
 export type QueueSnapshotPush = QueueSnapshot;
+
+/** Event payload for the main -> renderer FFmpeg download progress push channel. */
+export type EnvDownloadProgressEventPush = EnvDownloadProgressPush;

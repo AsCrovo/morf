@@ -4,6 +4,8 @@ import { IPC_CHANNELS } from '../shared/channels';
 import type {
   AppConfigPatch,
   EnvDetectInput,
+  EnvDownloadFfmpegInput,
+  EnvDownloadProgressPush,
   IpcResult,
   MediaExpandPathsInput,
   MediaProbeInput,
@@ -44,6 +46,11 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 const api: MorfApi = {
   env: {
     detect: (input?: EnvDetectInput) => invoke(IPC_CHANNELS.envDetect, input ?? {}),
+    downloadFfmpeg: (input?: EnvDownloadFfmpegInput) =>
+      invoke(IPC_CHANNELS.envDownloadFfmpeg, input ?? {}),
+    cancelDownload: () => invoke(IPC_CHANNELS.envCancelDownload),
+    onDownloadProgress: (listener: (event: EnvDownloadProgressPush) => void) =>
+      subscribe<EnvDownloadProgressPush>(IPC_CHANNELS.envDownloadProgress, listener),
   },
   media: {
     expandPaths: (input: MediaExpandPathsInput) => invoke(IPC_CHANNELS.mediaExpandPaths, input),
@@ -73,6 +80,8 @@ const api: MorfApi = {
     remove: (input: PresetDeleteInput) => invoke(IPC_CHANNELS.presetDelete, input),
     export: (input?: PresetExportInput) => invoke(IPC_CHANNELS.presetExport, input ?? {}),
     import: (input: PresetImportInput) => invoke(IPC_CHANNELS.presetImport, input),
+    exportFile: (input?: PresetExportInput) => invoke(IPC_CHANNELS.presetExportFile, input ?? {}),
+    importFile: () => invoke(IPC_CHANNELS.presetImportFile),
     render: (input: PresetRenderInput) => invoke(IPC_CHANNELS.presetRender, input),
   },
   settings: {

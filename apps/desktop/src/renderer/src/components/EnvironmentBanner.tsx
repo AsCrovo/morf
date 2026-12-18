@@ -1,6 +1,7 @@
-import { AlertTriangle, KeyRound, RefreshCw, Settings, X } from 'lucide-react';
+import { AlertTriangle, Download, KeyRound, RefreshCw, Settings, X } from 'lucide-react';
 import { useState } from 'react';
 
+import { formatBytes } from '../lib/format';
 import { useMorfStore } from '../store/useMorfStore';
 
 export function EnvironmentBanner(): React.JSX.Element | null {
@@ -9,10 +10,12 @@ export function EnvironmentBanner(): React.JSX.Element | null {
   const apiKeys = useMorfStore((state) => state.settings.apiKeys);
   const settingsLoaded = useMorfStore((state) => state.settings.loaded);
   const refreshEnvironment = useMorfStore((state) => state.refreshEnvironment);
+  const downloadFfmpeg = useMorfStore((state) => state.downloadFfmpeg);
+  const cancelFfmpegDownload = useMorfStore((state) => state.cancelFfmpegDownload);
   const setSettingsOpen = useMorfStore((state) => state.setSettingsOpen);
   const [dismissedKeyNotice, setDismissedKeyNotice] = useState(false);
 
-  const { binaries, loading, error } = environment;
+  const { binaries, loading, error, download } = environment;
   const hasDetected = environment.lastDetectedAt !== null;
   const ffmpegOk = Boolean(binaries?.ffmpeg);
   const ffprobeOk = Boolean(binaries?.ffprobe);
@@ -75,6 +78,55 @@ export function EnvironmentBanner(): React.JSX.Element | null {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {binariesMissing && !download.active ? (
+          <button
+            type="button"
+            onClick={() => void downloadFfmpeg()}
+            disabled={download.active}
+            className="flex items-center gap-1 rounded-md border border-[var(--morf-accent)]/45 bg-[var(--morf-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--morf-accent)] transition-colors hover:bg-[var(--morf-accent)] hover:text-[var(--morf-accent-contrast)] disabled:opacity-50"
+            data-testid="env-download-ffmpeg"
+          >
+            <Download size={11} aria-hidden />
+            一键下载 FFmpeg
+          </button>
+        ) : null}
+
+        {download.active ? (
+          <div className="flex items-center gap-1.5" data-testid="env-download-progress">
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--morf-surface-recessed)]">
+              {download.progress?.percent !== null && download.progress?.percent !== undefined ? (
+                <div
+                  className="h-full rounded-full bg-[var(--morf-accent)] transition-[width] duration-200"
+                  style={{ width: `${Math.min(100, Math.max(0, download.progress.percent))}%` }}
+                />
+              ) : (
+                <div className="morf-progress-indeterminate h-full w-full" />
+              )}
+            </div>
+            <span className="tabular-nums text-[10.5px] text-[var(--morf-text-muted)]">
+              {download.progress?.percent !== null && download.progress?.percent !== undefined
+                ? `${download.progress.percent}%`
+                : formatBytes(download.progress?.receivedBytes ?? 0)}
+            </span>
+            <button
+              type="button"
+              onClick={() => void cancelFfmpegDownload()}
+              className="rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-0.5 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+            >
+              取消下载
+            </button>
+          </div>
+        ) : null}
+
+        {!download.active && download.error ? (
+          <span
+            className="max-w-[180px] truncate text-[10.5px] text-[var(--morf-danger)]"
+            title={download.error}
+          >
+            {download.error}
+          </span>
+        ) : null}
+
         {binariesMissing || error ? (
           <button
             type="button"

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Minimal in-memory ipcMain stub so handlers can be tested without Electron. */
 const ipcHandlers = new Map<string, (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown>();
+
+const dialogMocks = {
+  showOpenDialog: vi.fn(async (..._args: unknown[]) => ({ canceled: true, filePaths: [] as string[] })),
+  showSaveDialog: vi.fn(async (..._args: unknown[]) => ({ canceled: true, filePath: '' })),
+};
 
 vi.mock('electron', () => ({
   ipcMain: {
@@ -18,7 +23,8 @@ vi.mock('electron', () => ({
     },
   },
   dialog: {
-    showOpenDialog: vi.fn(async () => ({ canceled: true, filePaths: [] })),
+    showOpenDialog: (...args: unknown[]) => dialogMocks.showOpenDialog(...args),
+    showSaveDialog: (...args: unknown[]) => dialogMocks.showSaveDialog(...args),
   },
   shell: {
     openPath: vi.fn(async () => ''),
@@ -33,12 +39,14 @@ import {
   AppConfigPatchSchema,
   AppConfigSchema,
   EnvDetectInputSchema,
+  EnvDownloadFfmpegInputSchema,
   IPC_CHANNELS,
   MediaExpandPathsInputSchema,
   MediaProbeInputSchema,
   PlanGenerateInputSchema,
   PlanRepairInputSchema,
   PresetDeleteInputSchema,
+  PresetExportFileInputSchema,
   PresetExportInputSchema,
   PresetImportInputSchema,
   PresetRenderInputSchema,
@@ -57,7 +65,13 @@ import {
   parseIpcInput,
   safeParseIpcInput,
 } from '../src/shared/ipc';
-import type { IpcResult, SettingsView } from '../src/shared/ipc';
+import type {
+  EnvDownloadFfmpegResult,
+  IpcResult,
+  PresetExportFileResult,
+  PresetImportFileResult,
+  SettingsView,
+} from '../src/shared/ipc';
 import { ConfigStore, createDefaultConfig } from '../src/main/config-store';
 import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { PresetStore } from '../src/main/preset-store';
@@ -121,6 +135,15 @@ describe('IPC input schemas', () => {
   it('accepts valid payloads for every channel contract', () => {
     expect(EnvDetectInputSchema.safeParse({}).success).toBe(true);
     expect(EnvDetectInputSchema.safeParse({ forceRefresh: true }).success).toBe(true);
+    expect(EnvDownloadFfmpegInputSchema.safeParse({}).success).toBe(true);
+    expect(
+      EnvDownloadFfmpegInputSchema.safeParse({
+        url: 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+        expectedSha256: 'a'.repeat(64),
+      }).success,
+    ).toBe(true);
+    expect(PresetExportFileInputSchema.safeParse({}).success).toBe(true);
+    expect(PresetExportFileInputSchema.safeParse({ ids: ['custom-1'] }).success).toBe(true);
     expect(MediaExpandPathsInputSchema.safeParse({ paths: ['C:\\a'] }).success).toBe(true);
     expect(MediaProbeInputSchema.safeParse({ paths: ['C:\\a.mp4'] }).success).toBe(true);
     expect(
@@ -170,6 +193,12 @@ describe('IPC input schemas', () => {
     const cases: Array<{ schema: Parameters<typeof safeParseIpcInput>[0]; payload: unknown; label: string }> = [
       { schema: EnvDetectInputSchema, payload: { forceRefresh: 'yes' }, label: 'env:detect' },
       { schema: EnvDetectInputSchema, payload: { unexpected: 1 }, label: 'env:detect' },
+      { schema: EnvDownloadFfmpegInputSchema, payload: { url: 'ftp://example.com/a.zip' }, label: 'env:downloadFfmpeg' },
+      { schema: EnvDownloadFfmpegInputSchema, payload: { url: '' }, label: 'env:downloadFfmpeg' },
+      { schema: EnvDownloadFfmpegInputSchema, payload: { expectedSha256: 'not-hex' }, label: 'env:downloadFfmpeg' },
+      { schema: EnvDownloadFfmpegInputSchema, payload: { unexpected: true }, label: 'env:downloadFfmpeg' },
+      { schema: PresetExportFileInputSchema, payload: { ids: [123] }, label: 'preset:exportFile' },
+      { schema: PresetExportFileInputSchema, payload: { bogus: 1 }, label: 'preset:exportFile' },
       { schema: MediaExpandPathsInputSchema, payload: { paths: [] }, label: 'media:expandPaths' },
       { schema: MediaExpandPathsInputSchema, payload: { paths: 'not-an-array' }, label: 'media:expandPaths' },
       { schema: MediaProbeInputSchema, payload: { paths: [123] }, label: 'media:probe' },
@@ -235,7 +264,6 @@ describe('registered IPC handlers end-to-end (settings never expose plaintext)',
   let presetStore: PresetStore;
   let queueService: QueueService;
   let disposeHandlers: () => void;
-
   const invoke = async <T>(channel: string, payload?: unknown): Promise<IpcResult<T>> => {
     const handler = ipcHandlers.get(channel);
     if (!handler) throw new Error(`No handler registered for ${channel}`);
@@ -244,6 +272,10 @@ describe('registered IPC handlers end-to-end (settings never expose plaintext)',
 
   beforeEach(() => {
     ipcHandlers.clear();
+    dialogMocks.showOpenDialog.mockReset();
+    dialogMocks.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] });
+    dialogMocks.showSaveDialog.mockReset();
+    dialogMocks.showSaveDialog.mockResolvedValue({ canceled: true, filePath: '' });
     tempDir = mkdtempSync(path.join(os.tmpdir(), 'morf-ipc-test-'));
     configStore = new ConfigStore({ userDataDir: tempDir });
     configStore.load();
@@ -268,6 +300,8 @@ describe('registered IPC handlers end-to-end (settings never expose plaintext)',
   it('registers every MorfApi channel', () => {
     const expectedChannels = [
       IPC_CHANNELS.envDetect,
+      IPC_CHANNELS.envDownloadFfmpeg,
+      IPC_CHANNELS.envCancelDownload,
       IPC_CHANNELS.mediaExpandPaths,
       IPC_CHANNELS.mediaProbe,
       IPC_CHANNELS.planGenerate,
@@ -285,6 +319,8 @@ describe('registered IPC handlers end-to-end (settings never expose plaintext)',
       IPC_CHANNELS.presetDelete,
       IPC_CHANNELS.presetExport,
       IPC_CHANNELS.presetImport,
+      IPC_CHANNELS.presetExportFile,
+      IPC_CHANNELS.presetImportFile,
       IPC_CHANNELS.presetRender,
       IPC_CHANNELS.settingsGet,
       IPC_CHANNELS.settingsUpdate,
@@ -308,6 +344,7 @@ describe('registered IPC handlers end-to-end (settings never expose plaintext)',
     // Push-only channels are not handled by ipcMain.handle.
     expect(ipcHandlers.has(IPC_CHANNELS.queueEvent)).toBe(false);
     expect(ipcHandlers.has(IPC_CHANNELS.queueSnapshotEvent)).toBe(false);
+    expect(ipcHandlers.has(IPC_CHANNELS.envDownloadProgress)).toBe(false);
     expect(ipcHandlers.size).toBe(expectedChannels.length);
   });
 
@@ -455,5 +492,227 @@ describe('registered IPC handlers end-to-end (settings never expose plaintext)',
       ok: true,
       data: { maximized: false },
     });
+  });
+
+  it('preset:exportFile opens a native save dialog, writes formatted JSON, and returns the saved path', async () => {
+    const targetPath = path.join(tempDir, 'exported-presets.json');
+    dialogMocks.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: targetPath });
+
+    const result = await invoke<PresetExportFileResult>(IPC_CHANNELS.presetExportFile, {
+      ids: [BUILTIN_PRESETS[0]!.id],
+    });
+    expect(result).toEqual({ ok: true, data: { savedPath: targetPath } });
+
+    const callOptions = dialogMocks.showSaveDialog.mock.calls[0]?.[0] as {
+      defaultPath?: string;
+      filters?: Array<{ extensions?: string[] }>;
+    };
+    expect(callOptions.defaultPath).toBe('morf-presets.json');
+    expect(callOptions.filters?.[0]?.extensions).toEqual(['json']);
+
+    const written = readFileSync(targetPath, 'utf8');
+    const parsed = JSON.parse(written) as { presets: Array<{ id: string }> };
+    expect(parsed.presets.map((preset) => preset.id)).toEqual([BUILTIN_PRESETS[0]!.id]);
+    expect(written.endsWith('\n')).toBe(true);
+  });
+
+  it('preset:exportFile returns savedPath null when the user cancels and validates payloads', async () => {
+    dialogMocks.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
+    const canceled = await invoke<PresetExportFileResult>(IPC_CHANNELS.presetExportFile, {});
+    expect(canceled).toEqual({ ok: true, data: { savedPath: null } });
+
+    const invalid = await invoke(IPC_CHANNELS.presetExportFile, { ids: [42] });
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.error.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('preset:importFile opens a native open dialog, reads JSON, and merges presets', async () => {
+    const importPath = path.join(tempDir, 'import-presets.json');
+    const customPreset = {
+      version: 'morf-preset-v1',
+      id: 'file-imported',
+      name: 'File Imported',
+      description: 'Imported through native dialog',
+      category: 'custom',
+      mode: 'per_file',
+      outputExt: 'mp4',
+      argvTemplate: ['-i', '{{INPUT_0}}', '-c', 'copy', '{{OUTPUT}}'],
+      parameters: [],
+    };
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(importPath, JSON.stringify({ presets: [customPreset] }), 'utf8');
+    dialogMocks.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [importPath] });
+
+    const result = await invoke<PresetImportFileResult>(IPC_CHANNELS.presetImportFile, undefined);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.importedCount).toBe(1);
+      expect(result.data.presets.some((preset) => preset.id === 'file-imported')).toBe(true);
+    }
+    const callOptions = dialogMocks.showOpenDialog.mock.calls[0]?.[0] as {
+      properties?: string[];
+      filters?: Array<{ extensions?: string[] }>;
+    };
+    expect(callOptions.properties).toContain('openFile');
+    expect(callOptions.filters?.[0]?.extensions).toEqual(['json']);
+    expect(presetStore.getById('file-imported')?.name).toBe('File Imported');
+  });
+
+  it('preset:importFile returns canceled when dialog is canceled and structured errors on invalid files', async () => {
+    dialogMocks.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    const canceled = await invoke<PresetImportFileResult>(IPC_CHANNELS.presetImportFile, undefined);
+    expect(canceled.ok).toBe(true);
+    if (canceled.ok) {
+      expect(canceled.data.canceled).toBe(true);
+      expect(canceled.data.importedCount).toBe(0);
+    }
+
+    const badPath = path.join(tempDir, 'not-json.json');
+    const { writeFileSync } = await import('node:fs');
+    writeFileSync(badPath, '{not valid json', 'utf8');
+    dialogMocks.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [badPath] });
+    const invalid = await invoke(IPC_CHANNELS.presetImportFile, undefined);
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) expect(invalid.error.code).toBe('PRESET_IMPORT_FAILED');
+
+    const missingPath = path.join(tempDir, 'does-not-exist.json');
+    dialogMocks.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [missingPath] });
+    const unreadable = await invoke(IPC_CHANNELS.presetImportFile, undefined);
+    expect(unreadable.ok).toBe(false);
+    if (!unreadable.ok) expect(unreadable.error.code).toBe('PRESET_IMPORT_FAILED');
+  });
+
+  it('env:downloadFfmpeg validates payloads and env:cancelDownload reports idle cancellation', async () => {
+    const invalidUrl = await invoke(IPC_CHANNELS.envDownloadFfmpeg, { url: 'not-a-url' });
+    expect(invalidUrl.ok).toBe(false);
+    if (!invalidUrl.ok) expect(invalidUrl.error.code).toBe('VALIDATION_ERROR');
+
+    const invalidHash = await invoke(IPC_CHANNELS.envDownloadFfmpeg, { expectedSha256: 'xyz' });
+    expect(invalidHash.ok).toBe(false);
+    if (!invalidHash.ok) expect(invalidHash.error.code).toBe('VALIDATION_ERROR');
+
+    const idle = await invoke<{ canceled: boolean }>(IPC_CHANNELS.envCancelDownload, undefined);
+    expect(idle).toEqual({ ok: true, data: { canceled: false } });
+  });
+
+  it('env:downloadFfmpeg streams progress, refreshes environment, and env:cancelDownload aborts', async () => {
+    const options = {
+      url: 'http://127.0.0.1:1/ffmpeg-test.zip',
+      expectedSha256: 'AB'.repeat(32).toLowerCase(),
+      events: [] as string[],
+      seen: null as null | { targetDir: string; signal?: AbortSignal; url?: string; expectedSha256?: string },
+      mode: 'success' as 'success' | 'hang',
+    };
+    const fakeVerify = async (targetDir: string) => {
+      const managed = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+      const managedProbe = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
+      return {
+        ffmpeg: { name: 'ffmpeg' as const, path: path.join(targetDir, managed), version: '7.1-test', source: 'managed' as const },
+        ffprobe: { name: 'ffprobe' as const, path: path.join(targetDir, managedProbe), version: '7.1-test', source: 'managed' as const },
+      };
+    };
+    const fakeDownloader = (async (downloadOptions: {
+      targetDir: string;
+      signal?: AbortSignal;
+      url?: string;
+      expectedSha256?: string;
+      onProgress?: (event: { stage: 'downloading' | 'verifying' | 'extracting' | 'done' | 'error'; percent: number | null; receivedBytes: number; totalBytes: number | null; message: string }) => void;
+    }) => {
+      options.seen = {
+        targetDir: downloadOptions.targetDir,
+        ...(downloadOptions.signal ? { signal: downloadOptions.signal } : {}),
+        ...(downloadOptions.url ? { url: downloadOptions.url } : {}),
+        ...(downloadOptions.expectedSha256 ? { expectedSha256: downloadOptions.expectedSha256 } : {}),
+      };
+      downloadOptions.onProgress?.({
+        stage: 'downloading',
+        percent: 42,
+        receivedBytes: 42,
+        totalBytes: 100,
+        message: '正在下载 FFmpeg（42%）…',
+      });
+      if (options.mode === 'hang') {
+        await new Promise<void>((resolve, reject) => {
+          downloadOptions.signal?.addEventListener('abort', () => {
+            reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+          });
+        });
+      }
+      const result = await fakeVerify(downloadOptions.targetDir);
+      downloadOptions.onProgress?.({
+        stage: 'done',
+        percent: 100,
+        receivedBytes: 100,
+        totalBytes: 100,
+        message: '托管版 FFmpeg 已就绪。',
+      });
+      return result;
+    }) as never;
+
+    await queueService.dispose();
+    const managedBinDir = path.join(tempDir, 'bin');
+    queueService = new QueueService({
+      configStore,
+      secretStore,
+      presetStore,
+      managedBinDir,
+      downloadFfmpegImpl: fakeDownloader,
+      verifyDownloadedBinaries: fakeVerify,
+      discoverBinariesImpl: (discoverOptions) => {
+        const dir = discoverOptions?.managedBinDir ?? managedBinDir;
+        return fakeVerify(dir);
+      },
+    });
+    disposeHandlers();
+    disposeHandlers = registerIpcHandlers({
+      configStore,
+      secretStore,
+      presetStore,
+      queueService,
+      getWindow: () => null,
+    });
+
+    const progressEvents: Array<{ stage: string; percent: number | null }> = [];
+    const unsubscribe = queueService.subscribeDownloadProgress((event) => {
+      progressEvents.push({ stage: event.stage, percent: event.percent });
+      options.events.push(event.stage);
+    });
+
+    // Success path.
+    const okResult = await invoke<EnvDownloadFfmpegResult>(IPC_CHANNELS.envDownloadFfmpeg, {
+      url: 'https://example.com/ffmpeg.zip',
+      expectedSha256: 'ab'.repeat(32),
+    });
+    expect(okResult.ok).toBe(true);
+    if (okResult.ok) {
+      expect(okResult.data.binaries.ffmpeg?.source).toBe('managed');
+      expect(okResult.data.binaries.ffmpeg?.path.startsWith(managedBinDir)).toBe(true);
+      // Hardware detection is attempted only for runnable binaries; with the
+      // fake test paths it resolves to null without failing the download.
+      expect(okResult.data.hardware === null || typeof okResult.data.hardware === 'object').toBe(true);
+    }
+    expect(options.seen?.targetDir).toBe(managedBinDir);
+    expect(options.seen?.url).toBe('https://example.com/ffmpeg.zip');
+    expect(options.seen?.expectedSha256).toBe('ab'.repeat(32));
+    expect(progressEvents.map((event) => event.stage)).toEqual(['downloading', 'done']);
+    // Managed paths are persisted when no explicit overrides exist.
+    expect(configStore.get().ffmpegPath.startsWith(managedBinDir)).toBe(true);
+
+    // Cancellation path.
+    options.mode = 'hang';
+    const pending = invoke(IPC_CHANNELS.envDownloadFfmpeg, {});
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && progressEvents.length < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const canceled = await invoke<{ canceled: boolean }>(IPC_CHANNELS.envCancelDownload, undefined);
+    expect(canceled).toEqual({ ok: true, data: { canceled: true } });
+    const canceledResult = await pending;
+    expect(canceledResult.ok).toBe(false);
+    if (!canceledResult.ok) expect(canceledResult.error.code).toBe('DOWNLOAD_CANCELED');
+    // A second cancel with nothing active reports false.
+    const idleCancel = await invoke<{ canceled: boolean }>(IPC_CHANNELS.envCancelDownload, undefined);
+    expect(idleCancel).toEqual({ ok: true, data: { canceled: false } });
+    unsubscribe();
   });
 });

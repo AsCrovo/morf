@@ -1,17 +1,20 @@
 import { BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import type { IpcMainInvokeEvent, OpenDialogOptions } from 'electron';
+import { readFile, writeFile } from 'node:fs/promises';
 
 import type { PresetTemplate } from '@morf/core';
 
 import {
   AppConfigPatchSchema,
   EnvDetectInputSchema,
+  EnvDownloadFfmpegInputSchema,
   IPC_CHANNELS,
   MediaExpandPathsInputSchema,
   MediaProbeInputSchema,
   PlanGenerateInputSchema,
   PlanRepairInputSchema,
   PresetDeleteInputSchema,
+  PresetExportFileInputSchema,
   PresetExportInputSchema,
   PresetImportInputSchema,
   PresetRenderInputSchema,
@@ -29,7 +32,13 @@ import {
   ipcOk,
   safeParseIpcInput,
 } from '../shared/ipc';
-import type { IpcResult, SettingsView } from '../shared/channels';
+import type {
+  EnvDownloadFfmpegResult,
+  IpcResult,
+  PresetExportFileResult,
+  PresetImportFileResult,
+  SettingsView,
+} from '../shared/channels';
 import type { ConfigStore } from './config-store';
 import type { PresetStore } from './preset-store';
 import type { SecretStore } from './secret-store';
@@ -88,6 +97,17 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): () => void {
     const result = await queueService.detectEnvironment(parsed.data.forceRefresh ?? false);
     return ipcOk(result);
   });
+
+  handle(IPC_CHANNELS.envDownloadFfmpeg, async (_event, raw) => {
+    const parsed = safeParseIpcInput(EnvDownloadFfmpegInputSchema, raw, 'env:downloadFfmpeg');
+    if (!parsed.ok) return ipcErr(parsed.code, parsed.message);
+    return queueService.downloadFfmpeg({
+      url: parsed.data.url,
+      expectedSha256: parsed.data.expectedSha256,
+    });
+  });
+
+  handle(IPC_CHANNELS.envCancelDownload, () => queueService.cancelDownload());
 
   /* ---------------------------------------------------------------------- */
   /* Media                                                                  */
@@ -190,6 +210,58 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): () => void {
     try {
       const result = presetStore.importJson(parsed.data.json);
       return ipcOk(result);
+    } catch (error) {
+      return ipcErr('PRESET_IMPORT_FAILED', errorMessage(error));
+    }
+  });
+
+  handle(IPC_CHANNELS.presetExportFile, async (_event, raw): Promise<IpcResult<PresetExportFileResult>> => {
+    const parsed = safeParseIpcInput(PresetExportFileInputSchema, raw, 'preset:exportFile');
+    if (!parsed.ok) return ipcErr(parsed.code, parsed.message);
+    try {
+      const json = presetStore.exportJson(parsed.data.ids);
+      const window = getWindow();
+      const options = {
+        title: '导出预设 JSON',
+        defaultPath: 'morf-presets.json',
+        filters: [{ name: 'Morf 预设文件', extensions: ['json'] }],
+      };
+      const result = window
+        ? await dialog.showSaveDialog(window, options)
+        : await dialog.showSaveDialog(options);
+      if (result.canceled || !result.filePath) {
+        return ipcOk({ savedPath: null });
+      }
+      await writeFile(result.filePath, `${json}\n`, 'utf8');
+      return ipcOk({ savedPath: result.filePath });
+    } catch (error) {
+      return ipcErr('PRESET_EXPORT_FAILED', errorMessage(error));
+    }
+  });
+
+  handle(IPC_CHANNELS.presetImportFile, async (): Promise<IpcResult<PresetImportFileResult>> => {
+    try {
+      const window = getWindow();
+      const options: OpenDialogOptions = {
+        title: '导入预设 JSON',
+        properties: ['openFile'],
+        filters: [{ name: 'Morf 预设文件', extensions: ['json'] }],
+      };
+      const result = window
+        ? await dialog.showOpenDialog(window, options)
+        : await dialog.showOpenDialog(options);
+      const selectedPath = result.canceled ? undefined : result.filePaths[0];
+      if (!selectedPath) {
+        return ipcOk({ importedCount: 0, presets: presetStore.list(), canceled: true });
+      }
+      let raw: string;
+      try {
+        raw = await readFile(selectedPath, 'utf8');
+      } catch (error) {
+        return ipcErr('PRESET_IMPORT_FAILED', `无法读取预设文件：${errorMessage(error)}`);
+      }
+      const imported = presetStore.importJson(raw);
+      return ipcOk(imported);
     } catch (error) {
       return ipcErr('PRESET_IMPORT_FAILED', errorMessage(error));
     }
