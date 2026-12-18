@@ -1,0 +1,92 @@
+name: Build Windows x64
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Test, build, and package (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.5.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: '. -> target'
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck TypeScript
+        run: pnpm typecheck
+
+      - name: Build renderer
+        run: pnpm build
+
+      - name: Run Rust tests
+        run: cargo test --workspace
+
+      - name: Build Tauri app and NSIS installer
+        run: pnpm --filter @morf/desktop tauri build --bundles nsis
+
+      - name: Stage release artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist-tauri | Out-Null
+
+          $portable = 'target/release/morf.exe'
+          if (-not (Test-Path $portable)) { $portable = 'apps/desktop/src-tauri/target/release/morf.exe' }
+          if (-not (Test-Path $portable)) { throw 'Release binary morf.exe was not produced.' }
+
+          $setup = Get-ChildItem -Path 'target/release/bundle/nsis','apps/desktop/src-tauri/target/release/bundle/nsis' -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $setup) { throw 'NSIS installer *-setup.exe was not produced.' }
+
+          Copy-Item $portable 'dist-tauri/Morf-0.2.0-Portable-x64.exe' -Force
+          Copy-Item $setup.FullName 'dist-tauri/Morf-0.2.0-Setup-x64.exe' -Force
+
+          Get-ChildItem 'dist-tauri' | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Verify staged artifacts exist
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($name in 'Morf-0.2.0-Portable-x64.exe', 'Morf-0.2.0-Setup-x64.exe') {
+            $path = Join-Path 'dist-tauri' $name
+            if (-not (Test-Path $path)) { throw "Missing artifact: $path" }
+          }
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: morf-windows-x64
+          path: dist-tauri/*
+          if-no-files-found: error
+          retention-days: 30

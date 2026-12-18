@@ -1,37 +1,37 @@
 {
   "name": "@morf/desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Morf desktop workbench — Electron shell, typed IPC, local stores, and React renderer",
+  "description": "Morf desktop workbench — Tauri 2 shell and React renderer over the pure Rust morf-core engine",
   "license": "MIT",
   "author": "Morf",
-  "main": "./out/main/index.js",
+  "type": "module",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
-    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "start": "electron-vite preview",
-    "dist:win": "electron-builder --win --x64"
+    "tauri": "tauri"
   },
   "dependencies": {
-    "@morf/core": "workspace:*",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "lucide-react": "^1.94.0",
-    "zod": "^3.24.0",
     "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^22.10.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^5.2.0",
-    "electron": "^45.8.2",
-    "electron-builder": "^26.18.0",
-    "electron-vite": "^6.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.0",
     "vite": "^7.3.8",
     "vitest": "^3.2.4"
   }

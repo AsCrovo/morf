@@ -16,7 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 
-import type { QueueJobRecord } from '@morf/core';
+import type { QueueJobRecord } from '../../../shared/channels';
 
 import {
   JOB_STATE_BADGE,

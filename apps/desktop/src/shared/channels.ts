@@ -1,80 +1,13 @@
 /**
- * Pure IPC channel names and DTO type definitions shared by main, preload,
- * renderer, and tests. This module must stay runtime-dependency free so it can
- * be bundled into the sandboxed preload script and the browser renderer
- * without pulling in Node built-ins or Zod.
+ * Pure DTO type definitions and the renderer-facing bridge contract (`MorfApi`).
+ *
+ * Every interface below mirrors a Rust struct in `crates/morf-core` that is
+ * serialized with `#[serde(rename_all = "camelCase")]`. Keep field names in
+ * sync with the Rust schema so Tauri `invoke` payloads round-trip losslessly.
+ *
+ * This module stays runtime-dependency free: it is imported by the renderer
+ * bundle and by unit tests without pulling in any Node or DOM bindings.
  */
-import type {
-  BinaryDiscoveryResult,
-  ConflictPolicy,
-  ExecutionPlan,
-  FfmpegDownloadProgress,
-  HardwareCapabilityReport,
-  MediaProbeSummary,
-  PresetTemplate,
-  ProviderConfig,
-  QueueEvent,
-  QueueJobRecord,
-  RepairProposal,
-} from '@morf/core';
-
-export type { FfmpegDownloadProgress, QueueEvent, QueueJobRecord } from '@morf/core';
-
-/* -------------------------------------------------------------------------- */
-/* Canonical channel names                                                    */
-/* -------------------------------------------------------------------------- */
-
-export const IPC_CHANNELS = {
-  envDetect: 'env:detect',
-  envDownloadFfmpeg: 'env:downloadFfmpeg',
-  envCancelDownload: 'env:cancelDownload',
-  envDownloadProgress: 'env:downloadProgress',
-
-  mediaExpandPaths: 'media:expandPaths',
-  mediaProbe: 'media:probe',
-
-  planGenerate: 'plan:generate',
-  planRepair: 'plan:repair',
-
-  queueEnqueue: 'queue:enqueue',
-  queueCancel: 'queue:cancel',
-  queueRetry: 'queue:retry',
-  queuePause: 'queue:pause',
-  queueResume: 'queue:resume',
-  queueClearFinished: 'queue:clearFinished',
-  queueSnapshot: 'queue:snapshot',
-  queueEvent: 'queue:event',
-  queueSnapshotEvent: 'queue:snapshotEvent',
-
-  presetList: 'preset:list',
-  presetBuiltinIds: 'preset:builtinIds',
-  presetSave: 'preset:save',
-  presetDelete: 'preset:delete',
-  presetExport: 'preset:export',
-  presetImport: 'preset:import',
-  presetExportFile: 'preset:exportFile',
-  presetImportFile: 'preset:importFile',
-  presetRender: 'preset:render',
-
-  settingsGet: 'settings:get',
-  settingsUpdate: 'settings:update',
-  settingsSetApiKey: 'settings:setApiKey',
-  settingsDeleteApiKey: 'settings:deleteApiKey',
-  settingsTestProvider: 'settings:testProvider',
-  settingsListOllamaModels: 'settings:listOllamaModels',
-
-  shellPickFiles: 'shell:pickFiles',
-  shellPickFolder: 'shell:pickFolder',
-  shellOpenPath: 'shell:openPath',
-  shellShowInFolder: 'shell:showInFolder',
-
-  windowMinimize: 'window:minimize',
-  windowMaximizeToggle: 'window:maximizeToggle',
-  windowClose: 'window:close',
-  windowIsMaximized: 'window:isMaximized',
-} as const;
-
-export type IpcChannel = (typeof IPC_CHANNELS)[keyof typeof IPC_CHANNELS];
 
 /* -------------------------------------------------------------------------- */
 /* Structured result envelope                                                 */
@@ -87,8 +20,255 @@ export interface IpcError {
 
 export type IpcResult<T> = { ok: true; data: T } | { ok: false; error: IpcError };
 
+export const IPC_OK = true;
+
 /* -------------------------------------------------------------------------- */
-/* Config & settings view DTOs (renderer-safe)                                */
+/* Media probe                                                                */
+/* -------------------------------------------------------------------------- */
+
+export interface VideoStreamInfo {
+  index: number;
+  codec: string;
+  width: number;
+  height: number;
+  fps: number | null;
+  pixFmt: string | null;
+  bitDepth: number | null;
+  isHdr: boolean;
+}
+
+export interface AudioStreamInfo {
+  index: number;
+  codec: string;
+  channels: number | null;
+  sampleRate: number | null;
+  language?: string;
+}
+
+export interface SubtitleStreamInfo {
+  index: number;
+  codec: string;
+  isImageBased: boolean;
+  language?: string;
+}
+
+export interface MediaProbeSummary {
+  path: string;
+  fileName: string;
+  ext: string;
+  sizeBytes: number;
+  formatName: string;
+  durationSec: number | null;
+  bitRate: number | null;
+  videoStreams: VideoStreamInfo[];
+  audioStreams: AudioStreamInfo[];
+  subtitleStreams: SubtitleStreamInfo[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Hardware capabilities                                                      */
+/* -------------------------------------------------------------------------- */
+
+export type HardwareVendor = 'amd' | 'nvidia' | 'intel' | 'apple' | 'vaapi';
+export type HardwareCodec = 'h264' | 'hevc' | 'av1';
+
+export interface HardwareEncoderInfo {
+  encoder: string;
+  vendor: HardwareVendor;
+  codec: HardwareCodec;
+  available: boolean;
+  probeLatencyMs?: number;
+  error?: string;
+}
+
+export interface HardwareCapabilityReport {
+  probedAt: string;
+  workingEncoders: HardwareEncoderInfo[];
+  testedEncoders: HardwareEncoderInfo[];
+  preferredH264Encoder: string;
+  preferredHevcEncoder: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Environment & binaries                                                     */
+/* -------------------------------------------------------------------------- */
+
+export type BinaryName = 'ffmpeg' | 'ffprobe';
+export type BinarySource = 'explicit' | 'managed' | 'path';
+
+export interface BinaryInfo {
+  name: BinaryName;
+  path: string;
+  version: string;
+  source: BinarySource;
+}
+
+export interface BinaryDiscoveryResult {
+  ffmpeg: BinaryInfo | null;
+  ffprobe: BinaryInfo | null;
+}
+
+export type FfmpegDownloadStage = 'downloading' | 'verifying' | 'extracting' | 'done' | 'error';
+
+export interface FfmpegDownloadProgress {
+  stage: FfmpegDownloadStage;
+  /** 0–100 when a total size is known, otherwise `null`. */
+  percent: number | null;
+  receivedBytes: number;
+  totalBytes: number | null;
+  message: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* LLM providers                                                              */
+/* -------------------------------------------------------------------------- */
+
+export type ProviderKind = 'openai-compatible' | 'ollama' | 'anthropic' | 'gemini';
+
+export interface ProviderConfig {
+  id: string;
+  name: string;
+  kind: ProviderKind;
+  baseUrl: string;
+  model: string;
+  temperature?: number;
+  timeoutMs?: number;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Jobs & execution plans                                                     */
+/* -------------------------------------------------------------------------- */
+
+export type RiskLevel = 'safe' | 'reencode' | 'destructive';
+
+export interface JobSpec {
+  id: string;
+  title: string;
+  inputIndices: number[];
+  outputFileName: string;
+  outputExt: string;
+  argv: string[];
+  riskLevel: RiskLevel;
+  explanation: string;
+}
+
+export type PlanMode = 'per_file' | 'merge_all';
+
+export interface ExecutionPlan {
+  mode: PlanMode;
+  summary: string;
+  warnings: string[];
+  usedHardwareAccel: string | null;
+  jobs: JobSpec[];
+}
+
+export interface RepairProposal {
+  diagnosis: string;
+  fixedArgv: string[];
+  fallbackToSoftware: boolean;
+  explanation: string;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Presets                                                                    */
+/* -------------------------------------------------------------------------- */
+
+export type PresetParameterType = 'string' | 'number' | 'select';
+
+export interface PresetParameter {
+  key: string;
+  label: string;
+  type: PresetParameterType;
+  defaultValue: string | number;
+  options?: string[];
+  min?: number;
+  max?: number;
+}
+
+export interface PresetTemplate {
+  version: 'morf-preset-v1';
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  mode: PlanMode;
+  outputExt: string;
+  outputSuffix?: string;
+  argvTemplate: string[];
+  parameters: PresetParameter[];
+}
+
+/* -------------------------------------------------------------------------- */
+/* Queue                                                                      */
+/* -------------------------------------------------------------------------- */
+
+export type ConflictPolicy = 'rename' | 'overwrite' | 'skip';
+
+export type QueueJobState =
+  | 'queued'
+  | 'running'
+  | 'verifying'
+  | 'succeeded'
+  | 'repairing'
+  | 'failed'
+  | 'canceled';
+
+export interface VerificationSummary {
+  outputPath: string;
+  sizeBytes: number;
+  durationSec: number | null;
+  videoStreams: number;
+  audioStreams: number;
+  subtitleStreams: number;
+  valid: boolean;
+}
+
+export interface ProgressSample {
+  percent: number | null;
+  fps: number | null;
+  speed: number | null;
+  bitrateKbps: number | null;
+  etaSec: number | null;
+  outTimeSec: number | null;
+  indeterminate: boolean;
+  done: boolean;
+}
+
+export type QueueEventType = 'state' | 'progress' | 'log' | 'verification' | 'repair' | 'error';
+
+export interface QueueEvent {
+  type: QueueEventType;
+  jobId: string;
+  timestamp: string;
+  state?: QueueJobState;
+  previousState?: QueueJobState;
+  progress?: ProgressSample;
+  attempt?: number;
+  message?: string;
+  lines?: string[];
+  verification?: VerificationSummary;
+}
+
+export interface QueueJobRecord {
+  id: string;
+  job: JobSpec;
+  inputPaths: string[];
+  outputDir: string;
+  inputSummaries: MediaProbeSummary[];
+  state: QueueJobState;
+  outputPath: string | null;
+  attempts: number;
+  repairAttempts: number;
+  progress: ProgressSample | null;
+  stderrTail: string[];
+  verification: VerificationSummary | null;
+  error: string | null;
+  skipped: boolean;
+  pid: number | null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Config & settings DTOs (renderer-safe)                                     */
 /* -------------------------------------------------------------------------- */
 
 export type OutputDirMode = 'same-dir-subfolder' | 'custom';
@@ -113,7 +293,7 @@ export interface AppConfig {
   ffprobePath: string;
 }
 
-/** Partial config update accepted by `settings:update`. */
+/** Partial config update accepted by `settings_update`. */
 export type AppConfigPatch = Partial<AppConfig>;
 
 export interface SettingsView {
@@ -146,9 +326,6 @@ export type EnvDownloadFfmpegResult = EnvDetectResult;
 export interface EnvCancelDownloadResult {
   canceled: boolean;
 }
-
-/** Main -> renderer push payload for `env:downloadProgress`. */
-export type EnvDownloadProgressPush = FfmpegDownloadProgress;
 
 export interface MediaExpandPathsInput {
   paths: string[];
@@ -354,6 +531,16 @@ export interface WindowIsMaximizedResult {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Native drag & drop                                                         */
+/* -------------------------------------------------------------------------- */
+
+export type NativeDragDropEvent =
+  | { type: 'enter'; paths: string[]; position: { x: number; y: number } }
+  | { type: 'over'; position: { x: number; y: number } }
+  | { type: 'drop'; paths: string[]; position: { x: number; y: number } }
+  | { type: 'leave' };
+
+/* -------------------------------------------------------------------------- */
 /* Public API surface exposed on `window.morf`                                */
 /* -------------------------------------------------------------------------- */
 
@@ -363,7 +550,7 @@ export interface MorfApi {
     downloadFfmpeg(input?: EnvDownloadFfmpegInput): Promise<IpcResult<EnvDownloadFfmpegResult>>;
     cancelDownload(): Promise<IpcResult<EnvCancelDownloadResult>>;
     /** Subscribe to FFmpeg download progress push events. Returns an unsubscribe function. */
-    onDownloadProgress(listener: (event: EnvDownloadProgressPush) => void): () => void;
+    onDownloadProgress(listener: (event: FfmpegDownloadProgress) => void): () => void;
   };
   media: {
     expandPaths(input: MediaExpandPathsInput): Promise<IpcResult<MediaExpandPathsResult>>;
@@ -419,15 +606,64 @@ export interface MorfApi {
     close(): Promise<IpcResult<null>>;
     isMaximized(): Promise<IpcResult<WindowIsMaximizedResult>>;
   };
-  /** Resolve native filesystem paths for dropped `File` objects (sandbox-safe). */
+  /** Resolve native filesystem paths for dropped `File` objects (browser fallback only). */
   getPathsForDroppedFiles(files: File[]): string[];
+  /** Subscribe to Tauri 2 native OS drag-and-drop events. Returns an unsubscribe function. */
+  onDragDrop(listener: (event: NativeDragDropEvent) => void): () => void;
 }
 
-/** Event payload for the main -> renderer `queue:event` push channel. */
-export type QueueEventPush = QueueEvent;
+/* -------------------------------------------------------------------------- */
+/* Tauri event names (Rust `AppHandle::emit` -> JS `listen`)                  */
+/* -------------------------------------------------------------------------- */
 
-/** Event payload for the main -> renderer snapshot push channel. */
-export type QueueSnapshotPush = QueueSnapshot;
+export const MORF_EVENTS = {
+  queueEvent: 'morf://queue-event',
+  queueSnapshot: 'morf://queue-snapshot',
+  downloadProgress: 'morf://download-progress',
+} as const;
 
-/** Event payload for the main -> renderer FFmpeg download progress push channel. */
-export type EnvDownloadProgressEventPush = EnvDownloadProgressPush;
+/* -------------------------------------------------------------------------- */
+/* Tauri command names (JS `invoke` -> Rust `#[tauri::command]`)              */
+/* -------------------------------------------------------------------------- */
+
+export const MORF_COMMANDS = {
+  envDetect: 'env_detect',
+  envDownloadFfmpeg: 'env_download_ffmpeg',
+  envCancelDownload: 'env_cancel_download',
+
+  mediaExpandPaths: 'media_expand_paths',
+  mediaProbe: 'media_probe',
+
+  planGenerate: 'plan_generate',
+  planRepair: 'plan_repair',
+
+  queueEnqueue: 'queue_enqueue',
+  queueCancel: 'queue_cancel',
+  queueRetry: 'queue_retry',
+  queuePause: 'queue_pause',
+  queueResume: 'queue_resume',
+  queueClearFinished: 'queue_clear_finished',
+  queueSnapshot: 'queue_snapshot',
+
+  presetList: 'preset_list',
+  presetBuiltinIds: 'preset_builtin_ids',
+  presetSave: 'preset_save',
+  presetDelete: 'preset_delete',
+  presetExport: 'preset_export',
+  presetImport: 'preset_import',
+  presetExportFile: 'preset_export_file',
+  presetImportFile: 'preset_import_file',
+  presetRender: 'preset_render',
+
+  settingsGet: 'settings_get',
+  settingsUpdate: 'settings_update',
+  settingsSetApiKey: 'settings_set_api_key',
+  settingsDeleteApiKey: 'settings_delete_api_key',
+  settingsTestProvider: 'settings_test_provider',
+  settingsListOllamaModels: 'settings_list_ollama_models',
+
+  shellPickFiles: 'shell_pick_files',
+  shellPickFolder: 'shell_pick_folder',
+  shellOpenPath: 'shell_open_path',
+  shellShowInFolder: 'shell_show_in_folder',
+} as const;

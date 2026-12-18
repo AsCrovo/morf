@@ -1,4 +1,4 @@
-import type { MediaProbeSummary, QueueJobState, RiskLevel } from '@morf/core';
+import type { MediaProbeSummary, QueueJobState, RiskLevel } from '../../../shared/channels';
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';

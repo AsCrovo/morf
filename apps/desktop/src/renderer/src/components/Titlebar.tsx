@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import type { HardwareCapabilityReport, HardwareVendor } from '@morf/core';
+import type { HardwareCapabilityReport, HardwareVendor } from '../../../shared/channels';
 
 import { useMorfStore } from '../store/useMorfStore';
 import { MorfLogo } from './MorfLogo';
@@ -66,9 +66,18 @@ export function Titlebar(): React.JSX.Element {
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.morf) return;
-    void window.morf.window.isMaximized().then((result) => {
-      if (result.ok) setMaximized(result.data.maximized);
-    });
+    let active = true;
+    const syncMaximized = (): void => {
+      void window.morf?.window.isMaximized().then((result) => {
+        if (active && result.ok) setMaximized(result.data.maximized);
+      });
+    };
+    syncMaximized();
+    window.addEventListener('resize', syncMaximized);
+    return () => {
+      active = false;
+      window.removeEventListener('resize', syncMaximized);
+    };
   }, []);
 
   const isLight =
@@ -97,6 +106,7 @@ export function Titlebar(): React.JSX.Element {
   return (
     <header
       className="morf-drag-region flex h-[var(--morf-titlebar-height)] shrink-0 items-center justify-between gap-2 border-b border-[var(--morf-border)] bg-[var(--morf-surface)] px-3 select-none"
+      data-tauri-drag-region="deep"
       data-testid="titlebar"
     >
       {/* Left: Brand mark + title */}
@@ -111,7 +121,7 @@ export function Titlebar(): React.JSX.Element {
       </div>
 
       {/* Right: Status pills + controls */}
-      <div className="morf-no-drag flex shrink-0 items-center gap-1.5">
+      <div className="morf-no-drag flex shrink-0 items-center gap-1.5" data-tauri-drag-region="false">
         {/* Hardware capability status pill */}
         <div
           className={`flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${

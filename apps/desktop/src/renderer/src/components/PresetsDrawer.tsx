@@ -1,7 +1,7 @@
 import { Download, Layers, Play, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
-import type { PresetTemplate } from '@morf/core';
+import type { PresetTemplate } from '../../../shared/channels';
 
 import { PRESET_CATEGORY_LABEL } from '../lib/format';
 import { useMorfStore } from '../store/useMorfStore';

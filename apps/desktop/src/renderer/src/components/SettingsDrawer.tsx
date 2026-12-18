@@ -19,9 +19,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import type { ProviderConfig } from '@morf/core';
-
-import type { AppConfig, ThemeMode } from '../../../shared/channels';
+import type { AppConfig, ProviderConfig, ThemeMode } from '../../../shared/channels';
 import { formatBytes } from '../lib/format';
 import { useMorfStore } from '../store/useMorfStore';
 
@@ -304,7 +302,7 @@ export function SettingsDrawer(): React.JSX.Element | null {
             <div className="space-y-5 text-xs">
               {!settings.safeStorageAvailable ? (
                 <div className="rounded-lg border border-[var(--morf-warning)]/40 bg-[var(--morf-warning)]/10 p-2.5 text-[11px] text-[var(--morf-warning)]">
-                  当前环境无法使用系统级安全加密（safeStorage），API Key 暂无法持久化保存。
+                  当前环境无法使用系统凭据存储（Windows Credential Manager），API Key 暂无法持久化保存。
                 </div>
               ) : null}
 

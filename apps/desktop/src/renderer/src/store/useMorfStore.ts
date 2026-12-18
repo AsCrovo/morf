@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import type {
+  AppConfig,
   BinaryDiscoveryResult,
   ConflictPolicy,
   ExecutionPlan,
@@ -10,9 +11,10 @@ import type {
   PresetTemplate,
   QueueEvent,
   QueueJobRecord,
-} from '@morf/core';
-
-import type { AppConfig, SettingsView, ThemeMode } from '../../../shared/channels';
+  SettingsView,
+  ThemeMode,
+} from '../../../shared/channels';
+import { getMorfApi } from '../bridge/tauri-api';
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -188,10 +190,14 @@ let snapshotUnsubscribe: (() => void) | null = null;
 let downloadProgressUnsubscribe: (() => void) | null = null;
 
 function api(): Window['morf'] {
-  if (typeof window === 'undefined' || !window.morf) {
-    throw new Error('Morf desktop bridge is unavailable. Run inside the Electron app.');
+  if (typeof window === 'undefined') {
+    throw new Error('Morf desktop bridge is unavailable outside a browser window.');
   }
-  return window.morf;
+  const bridge = window.morf ?? getMorfApi();
+  if (!bridge) {
+    throw new Error('Morf desktop bridge is unavailable. Run inside the Tauri desktop app.');
+  }
+  return bridge;
 }
 
 function errText(error: unknown): string {

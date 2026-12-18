@@ -10,9 +10,9 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import type { MediaProbeSummary } from '@morf/core';
+import type { MediaProbeSummary } from '../../../shared/channels';
 
 import { extractMediaChips, formatBytes, formatDuration, isImageMedia } from '../lib/format';
 import { useMorfStore } from '../store/useMorfStore';
@@ -42,6 +42,50 @@ export function MediaPool(): React.JSX.Element {
 
   const [dragOver, setDragOver] = useState(false);
   const dragDepth = useRef(0);
+  const sectionRef = useRef<HTMLElement | null>(null);
+
+  // Tauri 2 native OS drag & drop: WebView2 replaces the HTML5 drag-drop handler
+  // when `dragDropEnabled` is true, so absolute Windows paths — including dropped
+  // folders — arrive exclusively through `onDragDropEvent`. Hit-test the physical
+  // pointer position (converted to CSS pixels) against the media pool bounds to
+  // drive the exact M2-B drag-over highlight only while hovering this panel.
+  useEffect(() => {
+    const bridge = typeof window !== 'undefined' ? window.morf : undefined;
+    if (!bridge?.onDragDrop) return undefined;
+    const insidePool = (position: { x: number; y: number }): boolean => {
+      const rect = sectionRef.current?.getBoundingClientRect();
+      if (!rect) return false;
+      return (
+        position.x >= rect.left &&
+        position.x <= rect.right &&
+        position.y >= rect.top &&
+        position.y <= rect.bottom
+      );
+    };
+    return bridge.onDragDrop((event) => {
+      switch (event.type) {
+        case 'enter':
+          setDragOver(insidePool(event.position));
+          break;
+        case 'over':
+          setDragOver(insidePool(event.position));
+          break;
+        case 'leave':
+          setDragOver(false);
+          break;
+        case 'drop': {
+          setDragOver(false);
+          if (!insidePool(event.position)) return;
+          if (event.paths.length === 0) {
+            pushNotice('warning', '未能解析拖入文件的本地路径。');
+            return;
+          }
+          void addPaths(event.paths);
+          break;
+        }
+      }
+    });
+  }, [addPaths, pushNotice]);
 
   const onDrop = async (event: React.DragEvent<HTMLElement>): Promise<void> => {
     event.preventDefault();
@@ -65,6 +109,7 @@ export function MediaPool(): React.JSX.Element {
 
   return (
     <section
+      ref={sectionRef}
       className={`morf-card relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl transition-all ${
         dragOver ? 'border-[var(--morf-accent)] ring-2 ring-[var(--morf-accent)]/35' : ''
       }`}

@@ -110,12 +110,14 @@ pre,
   box-shadow: var(--morf-shadow-card);
 }
 
+/* Tauri 2 native window drag regions are driven by `data-tauri-drag-region`.
+   Keep the utility classes as harmless markers for tests/styles. */
 .morf-drag-region {
-  -webkit-app-region: drag;
+  user-select: none;
 }
 
 .morf-no-drag {
-  -webkit-app-region: no-drag;
+  user-select: auto;
 }
 
 /* Crisp keyboard focus rings */

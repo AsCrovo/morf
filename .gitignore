@@ -7,6 +7,15 @@ coverage/
 *.log
 *.tsbuildinfo
 
+# Rust build output
+target/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+dist-tauri/
+
+# Tauri generated schemas
+apps/desktop/src-tauri/gen/schemas/
+
 # Temporary test media files
 *.mp4
 *.mkv
@@ -17,4 +26,7 @@ coverage/
 *.mp3
 *.flac
 *.wav
-*.exe
+
+# Packaged artifacts (downloaded from CI via gh run download)
+*.msi
+*.nsis.zip

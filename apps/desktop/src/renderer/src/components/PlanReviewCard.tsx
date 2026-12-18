@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
-import type { JobSpec, MediaProbeSummary, PresetTemplate } from '@morf/core';
+import type { JobSpec, MediaProbeSummary, PresetTemplate } from '../../../shared/channels';
 
 import { RISK_LABEL, RISK_TONE, formatArgvPreview, parseArgvLine } from '../lib/format';
 import { useMorfStore } from '../store/useMorfStore';

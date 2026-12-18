@@ -1,24 +1,22 @@
 {
   "name": "morf",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Morf — local-first AI media processing workbench and decoupled core engine",
+  "description": "Morf — local-first AI media processing workbench with a pure Rust core and Tauri 2 shell",
   "license": "MIT",
   "engines": {
     "node": ">=22"
   },
+  "packageManager": "pnpm@12.5.1",
   "scripts": {
     "dev:desktop": "pnpm --filter @morf/desktop dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "vitest run",
-    "test:unit": "vitest run --exclude packages/core/test/integration.ffmpeg.test.ts --exclude apps/desktop/test/integration.queue-ipc.test.ts",
-    "test:integration": "vitest run packages/core/test/integration.ffmpeg.test.ts apps/desktop/test/integration.queue-ipc.test.ts",
-    "dist:win": "pnpm -r build && pnpm --filter @morf/desktop run dist:win"
+    "test": "pnpm --filter @morf/desktop test",
+    "tauri": "pnpm --filter @morf/desktop tauri"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "typescript": "^5.8.0",
-    "vitest": "^3.2.4"
+    "typescript": "^5.8.0"
   }
 }
