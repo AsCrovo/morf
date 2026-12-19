@@ -1,4 +1,4 @@
-import type { MediaProbeSummary, QueueJobState, RiskLevel } from '../../../shared/channels';
+import type { MediaProbeSummary, PresetTemplate, QueueJobState, RiskLevel } from '../../../shared/channels';
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -164,6 +164,66 @@ export const PRESET_CATEGORY_LABEL: Record<string, string> = {
   concat: '拼接',
   custom: '自定义',
 };
+
+/** Interpolate `{{param}}` slots in a prompt preset template. */
+export function renderPromptTemplate(
+  template: string,
+  preset: PresetTemplate,
+  paramValues: Record<string, string | number>,
+): string {
+  const defaults: Record<string, string | number> = {};
+  for (const parameter of preset.parameters) {
+    defaults[parameter.key] = parameter.defaultValue;
+  }
+  return template.replace(/\{\{([A-Za-z0-9_]+)\}\}/g, (match, key: string) => {
+    if (key.startsWith('INPUT_') || key === 'OUTPUT') return match;
+    const supplied = paramValues[key];
+    if (supplied !== undefined && supplied !== null && String(supplied).length > 0) {
+      return String(supplied);
+    }
+    const fallback = defaults[key];
+    return fallback !== undefined && fallback !== null ? String(fallback) : match;
+  });
+}
+
+/** Zero-pad a numeric hours/minutes/seconds triplet into `HH:MM:SS`. */
+export function formatHms(hours: number, minutes: number, seconds: number): string {
+  const pad = (value: number): string => String(Math.max(0, Math.trunc(value))).padStart(2, '0');
+  return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
+}
+
+/** Parse `HH:MM:SS` (or `MM:SS` / plain seconds) into total seconds; null when invalid. */
+export function parseHmsToSeconds(value: string): number | null {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return null;
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) ? seconds : null;
+  }
+  const parts = trimmed.split(':').map((part) => part.trim());
+  if (parts.length < 2 || parts.length > 3) return null;
+  const last = parts[parts.length - 1] as string;
+  if (!/^\d+(\.\d+)?$/.test(last)) return null;
+  let total = Number(last);
+  let multiplier = 60;
+  for (let index = parts.length - 2; index >= 0; index -= 1) {
+    const part = parts[index] as string;
+    if (!/^\d+$/.test(part)) return null;
+    total += Number(part) * multiplier;
+    multiplier *= 60;
+  }
+  return Number.isFinite(total) ? total : null;
+}
+
+/** Format total seconds into `HH:MM:SS` (rounded down to whole seconds). */
+export function formatSecondsToHms(totalSeconds: number | null): string {
+  if (totalSeconds === null || !Number.isFinite(totalSeconds) || totalSeconds < 0) return '00:00:00';
+  const whole = Math.floor(totalSeconds);
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor((whole % 3600) / 60);
+  const seconds = whole % 60;
+  return formatHms(hours, minutes, seconds);
+}
 
 /** Pretty-print an argv array as a shell-style preview (never executed). */
 export function formatArgvPreview(argv: string[]): string {

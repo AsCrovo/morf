@@ -41,22 +41,7 @@ pub struct PresetImportOutcome {
 }
 
 fn validate_preset_template(preset: &PresetTemplate) -> Result<(), String> {
-    if preset.version != crate::schema::PRESET_VERSION {
-        return Err(format!(
-            "preset version must be \"{}\"",
-            crate::schema::PRESET_VERSION
-        ));
-    }
-    if preset.id.trim().is_empty() || preset.name.trim().is_empty() {
-        return Err("preset id and name must not be empty".to_string());
-    }
-    if preset.category.trim().is_empty() || preset.output_ext.trim().is_empty() {
-        return Err("preset category and outputExt must not be empty".to_string());
-    }
-    if preset.argv_template.is_empty() {
-        return Err("preset argvTemplate must not be empty".to_string());
-    }
-    Ok(())
+    crate::presets::validate_preset(preset)
 }
 
 pub struct PresetStore {
@@ -290,7 +275,7 @@ impl PresetStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::PlanMode;
+    use crate::schema::{PlanMode, PresetKind, PresetParameter, PresetParameterType};
 
     fn temp_dir(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!("morf-presets-{tag}-{}", uuid::Uuid::new_v4()))
@@ -314,6 +299,33 @@ mod tests {
                 "{{OUTPUT}}".into(),
             ],
             parameters: vec![],
+            kind: None,
+            prompt_template: None,
+        }
+    }
+
+    fn sample_prompt_custom(id: &str, prompt: &str) -> PresetTemplate {
+        PresetTemplate {
+            version: crate::schema::PRESET_VERSION.to_string(),
+            id: id.to_string(),
+            name: "我的指令预设".to_string(),
+            description: "自然语言指令".to_string(),
+            category: "custom".to_string(),
+            mode: PlanMode::PerFile,
+            output_ext: String::new(),
+            output_suffix: None,
+            argv_template: vec![],
+            parameters: vec![PresetParameter {
+                key: "target".into(),
+                label: "目标大小".into(),
+                param_type: PresetParameterType::String,
+                default_value: serde_json::json!("100MB"),
+                options: None,
+                min: None,
+                max: None,
+            }],
+            kind: Some(PresetKind::Prompt),
+            prompt_template: Some(prompt.to_string()),
         }
     }
 
@@ -321,19 +333,20 @@ mod tests {
     fn lists_builtins_first_and_saves_custom() {
         let dir = temp_dir("save");
         let store = PresetStore::new(&dir);
-        assert_eq!(store.list().len(), 10);
+        assert_eq!(store.list().len(), 11);
         assert!(store.is_builtin("editing-mp4-h264"));
+        assert!(store.is_builtin("remove-time-range"));
 
         match store.save(sample_custom("custom-mine")) {
             PresetMutation::Ok(presets) => {
-                assert_eq!(presets.len(), 11);
+                assert_eq!(presets.len(), 12);
                 assert_eq!(presets.last().unwrap().id, "custom-mine");
             }
             other => panic!("unexpected {other:?}"),
         }
         // Persisted across instances.
         let reloaded = PresetStore::new(&dir);
-        assert_eq!(reloaded.list().len(), 11);
+        assert_eq!(reloaded.list().len(), 12);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -342,6 +355,10 @@ mod tests {
         let dir = temp_dir("protect");
         let store = PresetStore::new(&dir);
         match store.save(sample_custom("editing-mp4-h264")) {
+            PresetMutation::Err { code, .. } => assert_eq!(code, PresetStoreError::BuiltinProtected),
+            other => panic!("unexpected {other:?}"),
+        }
+        match store.save(sample_prompt_custom("remove-time-range", "x {{target}}")) {
             PresetMutation::Err { code, .. } => assert_eq!(code, PresetStoreError::BuiltinProtected),
             other => panic!("unexpected {other:?}"),
         }
@@ -370,7 +387,7 @@ mod tests {
         assert_eq!(outcome.imported_count, 1);
         let stored = store.get_by_id("custom-a").unwrap();
         assert_eq!(stored.name, "Updated name");
-        assert_eq!(store.list().len(), 11);
+        assert_eq!(store.list().len(), 12);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -381,13 +398,117 @@ mod tests {
         std::fs::write(dir.join(PRESETS_FILE_NAME), "not json").unwrap();
         let store = PresetStore::new(&dir);
         // Builtins still list cleanly, custom list is empty and a backup exists.
-        assert_eq!(store.list().len(), 10);
+        assert_eq!(store.list().len(), 11);
         let backups = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(|entry| entry.ok())
             .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
             .count();
         assert_eq!(backups, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn custom_preset_crud_lifecycle_and_roundtrip() {
+        let dir = temp_dir("crud");
+        let store = PresetStore::new(&dir);
+
+        // Create a prompt preset + a command preset.
+        let prompt = sample_prompt_custom("custom-prompt-1", "把视频压缩到 {{target}}");
+        let mut command = sample_custom("custom-cmd-1");
+        command.parameters = vec![PresetParameter {
+            key: "crf".into(),
+            label: "画质".into(),
+            param_type: PresetParameterType::Number,
+            default_value: serde_json::json!(20),
+            options: None,
+            min: Some(0.0),
+            max: Some(51.0),
+        }];
+        let mut state = match store.save(prompt.clone()) {
+            PresetMutation::Ok(presets) => presets,
+            other => panic!("unexpected {other:?}"),
+        };
+        assert_eq!(state.len(), 12);
+        match store.save(command.clone()) {
+            PresetMutation::Ok(presets) => state = presets,
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(state.len(), 13);
+        assert_eq!(store.get_by_id("custom-prompt-1").unwrap().effective_kind(), PresetKind::Prompt);
+
+        // Update by id keeps position and replaces content.
+        let mut edited = command.clone();
+        edited.name = "更新后的命令预设".to_string();
+        edited.output_ext = "mkv".to_string();
+        edited.parameters[0].default_value = serde_json::json!(18);
+        match store.save(edited.clone()) {
+            PresetMutation::Ok(presets) => {
+                let custom: Vec<&PresetTemplate> = presets
+                    .iter()
+                    .filter(|preset| !store.is_builtin(&preset.id))
+                    .collect();
+                assert_eq!(custom.len(), 2);
+                assert_eq!(custom[0].id, "custom-prompt-1");
+                assert_eq!(custom[1].id, "custom-cmd-1");
+                assert_eq!(custom[1].name, "更新后的命令预设");
+                assert_eq!(custom[1].output_ext, "mkv");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+
+        // Persisted across a fresh store instance; JSON export/import round-trip.
+        let reloaded = PresetStore::new(&dir);
+        let exported = reloaded.export_json(None).unwrap();
+        let imported = crate::presets::import_presets_json(&exported).unwrap();
+        assert_eq!(imported.len(), 13);
+        let imported_prompt = imported.iter().find(|p| p.id == "custom-prompt-1").unwrap();
+        assert_eq!(imported_prompt.effective_kind(), PresetKind::Prompt);
+        assert_eq!(imported_prompt.prompt_template.as_deref(), Some("把视频压缩到 {{target}}"));
+        let imported_cmd = imported.iter().find(|p| p.id == "custom-cmd-1").unwrap();
+        assert_eq!(imported_cmd.name, "更新后的命令预设");
+        assert_eq!(imported_cmd.parameters[0].default_value, serde_json::json!(18));
+
+        // Importing into a second store replaces by id and counts imports.
+        let other_dir = temp_dir("crud-import");
+        let other_store = PresetStore::new(&other_dir);
+        let outcome = other_store.import_json(&exported).unwrap();
+        assert_eq!(outcome.imported_count, 2);
+        assert_eq!(other_store.list().len(), 13);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&other_dir);
+
+        // Delete custom presets (returns remaining list); builtins survive.
+        match store.remove("custom-prompt-1") {
+            PresetMutation::Ok(presets) => {
+                assert_eq!(presets.len(), 12);
+                assert!(presets.iter().all(|p| p.id != "custom-prompt-1"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        match store.remove("custom-cmd-1") {
+            PresetMutation::Ok(presets) => {
+                assert_eq!(presets.len(), 11);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(PresetStore::new(&dir).list().len(), 11);
+    }
+
+    #[test]
+    fn invalid_custom_prompt_preset_is_rejected() {
+        let dir = temp_dir("invalid");
+        let store = PresetStore::new(&dir);
+        let mut bad = sample_prompt_custom("custom-bad", "x {{target}}");
+        bad.prompt_template = Some(String::new());
+        match store.save(bad) {
+            PresetMutation::Err { code, message } => {
+                assert_eq!(code, PresetStoreError::InvalidPreset);
+                assert!(message.contains("promptTemplate"), "{message}");
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(store.list().len(), 11);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -18,6 +18,7 @@ describe('Tauri bridge contract', () => {
     expect(commands).toContain('preset_render');
     expect(commands).toContain('settings_set_api_key');
     expect(commands).toContain('shell_pick_files');
+    expect(commands).toContain('plan_cancel');
     for (const command of commands) {
       expect(command).toMatch(/^[a-z][a-z0-9_]*$/);
     }
@@ -59,6 +60,16 @@ describe('Tauri bridge contract', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.code).toBe('WINDOW_UNAVAILABLE');
+    }
+  });
+
+  it('exposes plan.cancel through the bridge and degrades gracefully outside Tauri', async () => {
+    const api = createTauriApi();
+    expect(typeof api.plan.cancel).toBe('function');
+    const result = await api.plan.cancel();
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe('IPC_TRANSPORT_ERROR');
     }
   });
 

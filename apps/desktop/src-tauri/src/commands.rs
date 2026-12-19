@@ -15,11 +15,11 @@ use tauri_plugin_opener::OpenerExt;
 use crate::service::{
     CancelDownloadResult, EnvDetectInput, EnvDetectResult, EnvDownloadFfmpegInput,
     MediaExpandPathsInput, MediaExpandPathsResult, MediaProbeInput, MediaProbeResult,
-    MorfService, PlanGenerateInput, PlanRepairInput, PlanRepairResult, PresetBuiltinIdsResult,
-    PresetDeleteInput, PresetExportFileResult, PresetExportInput, PresetExportResult,
-    PresetImportFileResult, PresetImportInput, PresetImportResult, PresetRenderInput,
-    PresetSaveInput, QueueCancelInput, QueueCancelResult, QueueEnqueueInput, QueueEnqueueResult,
-    QueueRetryInput, QueueRetryResult, QueueSnapshot, SettingsDeleteApiKeyInput,
+    MorfService, PlanCancelResult, PlanGenerateInput, PlanRepairInput, PlanRepairResult,
+    PresetBuiltinIdsResult, PresetDeleteInput, PresetExportFileResult, PresetExportInput,
+    PresetExportResult, PresetImportFileResult, PresetImportInput, PresetImportResult,
+    PresetRenderInput, PresetSaveInput, QueueCancelInput, QueueCancelResult, QueueEnqueueInput,
+    QueueEnqueueResult, QueueRetryInput, QueueRetryResult, QueueSnapshot, SettingsDeleteApiKeyInput,
     SettingsDeleteApiKeyResult, SettingsListOllamaModelsInput, SettingsListOllamaModelsResult,
     SettingsSetApiKeyInput, SettingsSetApiKeyResult, SettingsTestProviderInput,
     SettingsTestProviderResult, ShellOpenPathInput, ShellOpenPathResult, ShellPickFilesResult,
@@ -94,6 +94,14 @@ pub async fn plan_repair(
     input: PlanRepairInput,
 ) -> Result<IpcResult<PlanRepairResult>, String> {
     Ok(service.repair(input).await)
+}
+
+/// Abort the in-flight plan generation / repair request. Returns
+/// `{ canceled: true }` when an active request was canceled; the pending
+/// `plan_generate` call then resolves with error code `PLAN_CANCELED`.
+#[tauri::command]
+pub fn plan_cancel(service: State<'_, MorfService>) -> IpcResult<PlanCancelResult> {
+    service.cancel_plan()
 }
 
 /* -------------------------------------------------------------------------- */

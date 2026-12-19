@@ -21,12 +21,27 @@ import { RISK_LABEL, RISK_TONE, formatArgvPreview, parseArgvLine } from '../lib/
 import { useMorfStore } from '../store/useMorfStore';
 
 function resolveInputNames(job: JobSpec, files: MediaProbeSummary[]): string {
+  // Chained job: consumes upstream job outputs rather than original files.
+  const dependsOn = job.dependsOn ?? [];
+  if (job.inputIndices.length === 0 && dependsOn.length > 0) {
+    return `前置任务产物（${dependsOn.length} 项）`;
+  }
   const names = job.inputIndices
     .map((idx) => files[idx]?.fileName ?? `输入#${idx}`)
     .filter(Boolean);
-  if (names.length === 0) return '媒体输入';
+  if (names.length === 0) {
+    if (dependsOn.length > 0) return `前置任务产物（${dependsOn.length} 项）`;
+    return '媒体输入';
+  }
   if (names.length === 1) return names[0] as string;
   return `${names[0]} 等 ${names.length} 个文件`;
+}
+
+function resolveDependencyTitle(job: JobSpec, files: MediaProbeSummary[]): string {
+  if (job.inputIndices.length === 0 && (job.dependsOn?.length ?? 0) > 0) {
+    return `依赖前置任务：${(job.dependsOn ?? []).join('、')}`;
+  }
+  return resolveInputNames(job, files);
 }
 
 function JobRow({
@@ -54,6 +69,9 @@ function JobRow({
   const tone = RISK_TONE[job.riskLevel] ?? '';
   const riskLabel = RISK_LABEL[job.riskLevel] ?? job.riskLevel;
   const inputSummary = resolveInputNames(job, files);
+  const inputTitle = resolveDependencyTitle(job, files);
+  const isChained = job.inputIndices.length === 0 && (job.dependsOn?.length ?? 0) > 0;
+  const isIntermediate = job.intermediate === true;
 
   const onCopyArgv = async (): Promise<void> => {
     try {
@@ -78,15 +96,29 @@ function JobRow({
               {job.title}
             </span>
             <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>{riskLabel}</span>
+            {isIntermediate ? (
+              <span
+                className="rounded border border-[var(--morf-warning)]/40 bg-[var(--morf-warning)]/12 px-1.5 py-0.5 text-[10px] font-medium text-[var(--morf-warning)]"
+                title="临时片段：合并完成后会自动清理，避免占用磁盘空间"
+              >
+                临时片段
+              </span>
+            ) : null}
             <span className="rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">
               .{job.outputExt}
             </span>
           </div>
 
           <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--morf-text-secondary)]">
-            <span className="max-w-[210px] truncate" title={inputSummary}>
-              {inputSummary}
-            </span>
+            {isChained ? (
+              <span className="flex items-center gap-1 rounded bg-[var(--morf-accent-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--morf-accent)]" title={inputTitle}>
+                前置任务产物（{job.dependsOn?.length ?? 0} 项）
+              </span>
+            ) : (
+              <span className="max-w-[210px] truncate" title={inputTitle}>
+                {inputSummary}
+              </span>
+            )}
             <span className="text-[var(--morf-text-muted)]">→</span>
             <span className="truncate text-[var(--morf-accent)]" title={job.outputFileName}>
               {job.outputFileName}
@@ -197,10 +229,7 @@ export function PlanReviewCard(): React.JSX.Element | null {
   const setConflictPolicy = useMorfStore((state) => state.setConflictPolicy);
   const enqueuePlan = useMorfStore((state) => state.enqueuePlan);
   const clearPlan = useMorfStore((state) => state.clearPlan);
-  const savePreset = useMorfStore((state) => state.savePreset);
-
-  const [savingPreset, setSavingPreset] = useState(false);
-  const [presetNameDraft, setPresetNameDraft] = useState('');
+  const openPresetEditor = useMorfStore((state) => state.openPresetEditor);
 
   if (isPlanning && !plan) {
     return (
@@ -213,27 +242,28 @@ export function PlanReviewCard(): React.JSX.Element | null {
   if (!plan) return null;
 
   const firstJob = plan.jobs[0];
+  // Prefer the final (non-intermediate) job when saving a preset.
+  const presetSourceJob = plan.jobs.find((job) => !job.intermediate) ?? firstJob;
 
-  const onConfirmSavePreset = async (): Promise<void> => {
-    if (!firstJob) return;
-    const trimmed = presetNameDraft.trim();
-    if (!trimmed) return;
+  const onOpenSavePresetEditor = (): void => {
+    if (!presetSourceJob) return;
     const template: PresetTemplate = {
       version: 'morf-preset-v1',
       id: `custom-${Date.now().toString(36)}`,
-      name: trimmed,
-      description: plan.summary || firstJob.explanation || trimmed,
+      name: presetSourceJob.title || '自定义预设',
+      description: plan.summary || presetSourceJob.explanation || presetSourceJob.title,
       category: 'custom',
       mode: plan.mode,
-      outputExt: firstJob.outputExt,
-      argvTemplate: firstJob.argv.length > 0 ? firstJob.argv : ['-i', '{{INPUT_0}}', '-c', 'copy', '{{OUTPUT}}'],
+      outputExt: presetSourceJob.outputExt,
+      outputSuffix: '_custom',
+      argvTemplate:
+        presetSourceJob.argv.length > 0
+          ? presetSourceJob.argv
+          : ['-i', '{{INPUT_0}}', '-c', 'copy', '{{OUTPUT}}'],
       parameters: [],
+      kind: 'command',
     };
-    const ok = await savePreset(template);
-    if (ok) {
-      setSavingPreset(false);
-      setPresetNameDraft('');
-    }
+    openPresetEditor('create', template);
   };
 
   return (
@@ -290,38 +320,7 @@ export function PlanReviewCard(): React.JSX.Element | null {
         </ul>
       </div>
 
-      {/* Save preset inline strip */}
-      {savingPreset ? (
-        <div className="flex shrink-0 items-center gap-2 border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-3 py-2 text-xs">
-          <input
-            type="text"
-            value={presetNameDraft}
-            onChange={(event) => setPresetNameDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') void onConfirmSavePreset();
-              if (event.key === 'Escape') setSavingPreset(false);
-            }}
-            placeholder="输入自定义预设名称…"
-            autoFocus
-            className="min-w-0 flex-1 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1 text-xs text-[var(--morf-text)] outline-none focus:border-[var(--morf-accent)]"
-          />
-          <button
-            type="button"
-            disabled={!presetNameDraft.trim()}
-            onClick={() => void onConfirmSavePreset()}
-            className="rounded-md bg-[var(--morf-accent)] px-2.5 py-1 text-[11px] font-medium text-[var(--morf-accent-contrast)] disabled:opacity-40"
-          >
-            确认保存
-          </button>
-          <button
-            type="button"
-            onClick={() => setSavingPreset(false)}
-            className="rounded-md border border-[var(--morf-border)] px-2 py-1 text-[11px] text-[var(--morf-text-muted)] hover:text-[var(--morf-text)]"
-          >
-            取消
-          </button>
-        </div>
-      ) : null}
+      {/* Save preset inline strip replaced by PresetsDrawer editor */}
 
       {/* Footer */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-3 py-1.5">
@@ -343,14 +342,13 @@ export function PlanReviewCard(): React.JSX.Element | null {
         </label>
 
         <div className="ml-auto flex items-center gap-2">
-          {firstJob ? (
+          {presetSourceJob ? (
             <button
               type="button"
-              onClick={() => {
-                setPresetNameDraft(firstJob.title || '自定义预设');
-                setSavingPreset((prev) => !prev);
-              }}
+              onClick={onOpenSavePresetEditor}
               className="flex items-center gap-1.5 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-xs font-medium text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+              title="在预设库编辑器中预填该方案命令并保存为自定义预设"
+              data-testid="plan-save-preset"
             >
               <BookmarkPlus size={13} aria-hidden />
               <span>存为预设</span>

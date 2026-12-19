@@ -144,12 +144,17 @@ export type RiskLevel = 'safe' | 'reencode' | 'destructive';
 export interface JobSpec {
   id: string;
   title: string;
+  /** Zero-based indices into the originally loaded files only (0..N-1). */
   inputIndices: number[];
   outputFileName: string;
   outputExt: string;
   argv: string[];
   riskLevel: RiskLevel;
   explanation: string;
+  /** Upstream job ids in the same plan that must succeed before this job runs. */
+  dependsOn?: string[];
+  /** Temporary segment output removed automatically once all consumers succeed. */
+  intermediate?: boolean;
 }
 
 export type PlanMode = 'per_file' | 'merge_all';
@@ -175,6 +180,9 @@ export interface RepairProposal {
 
 export type PresetParameterType = 'string' | 'number' | 'select';
 
+/** How a preset is consumed: deterministic FFmpeg argv template vs natural-language prompt. */
+export type PresetKind = 'command' | 'prompt';
+
 export interface PresetParameter {
   key: string;
   label: string;
@@ -196,6 +204,10 @@ export interface PresetTemplate {
   outputSuffix?: string;
   argvTemplate: string[];
   parameters: PresetParameter[];
+  /** Omitted legacy JSON means `command`. */
+  kind?: PresetKind;
+  /** Natural-language template interpolating {{param}} slots (only for `prompt` presets). */
+  promptTemplate?: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -367,6 +379,10 @@ export interface PlanRepairInput {
 export interface PlanRepairResult {
   jobId: string;
   proposal: RepairProposal;
+}
+
+export interface PlanCancelResult {
+  canceled: boolean;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -559,6 +575,8 @@ export interface MorfApi {
   plan: {
     generate(input: PlanGenerateInput): Promise<IpcResult<ExecutionPlan>>;
     repair(input: PlanRepairInput): Promise<IpcResult<PlanRepairResult>>;
+    /** Abort the in-flight plan generation / repair request. */
+    cancel(): Promise<IpcResult<PlanCancelResult>>;
   };
   queue: {
     enqueue(input: QueueEnqueueInput): Promise<IpcResult<QueueEnqueueResult>>;
@@ -636,6 +654,7 @@ export const MORF_COMMANDS = {
 
   planGenerate: 'plan_generate',
   planRepair: 'plan_repair',
+  planCancel: 'plan_cancel',
 
   queueEnqueue: 'queue_enqueue',
   queueCancel: 'queue_cancel',

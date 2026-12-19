@@ -1,7 +1,11 @@
-import { Cpu, LoaderCircle, Send, Sparkles } from 'lucide-react';
-import { useRef } from 'react';
+import { Cpu, LoaderCircle, Scissors, Send, Sparkles, Square } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
+import type { PresetTemplate } from '../../../shared/channels';
+
+import { renderPromptTemplate } from '../lib/format';
 import { useMorfStore } from '../store/useMorfStore';
+import { TimeRangeBuilder } from './TimeRangeBuilder';
 
 interface ScenarioChip {
   label: string;
@@ -25,10 +29,6 @@ const SCENARIO_CHIPS: ScenarioChip[] = [
     label: '转高画质 GIF',
     prompt: '生成高画质调色板 GIF 动图（宽度 640px，15 FPS，循环播放）',
   },
-  {
-    label: '无损区间裁剪',
-    prompt: '从 00:00:10 到 00:01:00 进行无损流拷贝裁剪，不重编码',
-  },
 ];
 
 export function PromptConsole(): React.JSX.Element {
@@ -36,13 +36,21 @@ export function PromptConsole(): React.JSX.Element {
   const isPlanning = useMorfStore((state) => state.prompt.isPlanning);
   const planError = useMorfStore((state) => state.prompt.planError);
   const fileCount = useMorfStore((state) => state.media.files.length);
+  const mediaFiles = useMorfStore((state) => state.media.files);
   const config = useMorfStore((state) => state.settings.config);
   const hardware = useMorfStore((state) => state.environment.hardware);
   const setUserPrompt = useMorfStore((state) => state.setUserPrompt);
   const generatePlan = useMorfStore((state) => state.generatePlan);
+  const cancelPlanGeneration = useMorfStore((state) => state.cancelPlanGeneration);
   const updateSettings = useMorfStore((state) => state.updateSettings);
+  const promptFocusRequest = useMorfStore((state) => state.ui.promptFocusRequest);
+  const presets = useMorfStore((state) => state.presets.presets);
+  const openPresetEditor = useMorfStore((state) => state.openPresetEditor);
+  const setPresetsOpen = useMorfStore((state) => state.setPresetsOpen);
+  const requestPromptFocus = useMorfStore((state) => state.requestPromptFocus);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [rangeOpen, setRangeOpen] = useState(false);
   const canSubmit = userPrompt.trim().length > 0 && fileCount > 0 && !isPlanning;
 
   const useHw = config?.useHardwareAccel ?? true;
@@ -50,9 +58,46 @@ export function PromptConsole(): React.JSX.Element {
   const hasWorkingHw = (hardware?.workingEncoders.length ?? 0) > 0;
   const preferredEncoder = hardware?.preferredH264Encoder;
 
+  // Known duration of the first loaded media file (reference hint + 设为片尾).
+  const durationSec = useMemo(() => {
+    const first = mediaFiles[0];
+    if (!first) return null;
+    return first.durationSec !== null && Number.isFinite(first.durationSec) && first.durationSec > 0
+      ? first.durationSec
+      : null;
+  }, [mediaFiles]);
+
+  // User-created natural-language prompt presets become quick chips.
+  const promptPresets: PresetTemplate[] = useMemo(
+    () => presets.filter((preset) => preset.kind === 'prompt' && !preset.id.startsWith('remove-time-range')),
+    [presets],
+  );
+
+  // Focus the textarea whenever a caller requests it (TimeRangeBuilder fill,
+  // presets drawer fill, …).
+  useEffect(() => {
+    if (promptFocusRequest === 0) return;
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.focus();
+    const length = textarea.value.length;
+    try {
+      textarea.setSelectionRange(length, length);
+    } catch {
+      // Ignore selection errors on non-standard input types.
+    }
+  }, [promptFocusRequest]);
+
   const applyChip = (promptText: string): void => {
     setUserPrompt(promptText);
-    textareaRef.current?.focus();
+    requestPromptFocus();
+  };
+
+  const applyPromptPreset = (preset: PresetTemplate): void => {
+    const template = preset.promptTemplate ?? '';
+    if (template.trim().length === 0) return;
+    setUserPrompt(renderPromptTemplate(template, preset, {}));
+    requestPromptFocus();
   };
 
   return (
@@ -160,23 +205,33 @@ export function PromptConsole(): React.JSX.Element {
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void generatePlan()}
-          disabled={!canSubmit}
-          className="flex min-w-[104px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-4 text-xs font-semibold text-[var(--morf-accent-contrast)] transition-all hover:bg-[var(--morf-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
-          title="生成 FFmpeg 执行方案 (Ctrl+Enter)"
-        >
-          {isPlanning ? (
-            <LoaderCircle size={14} className="animate-spin" aria-hidden />
-          ) : (
+        {isPlanning ? (
+          <button
+            type="button"
+            onClick={() => void cancelPlanGeneration()}
+            className="flex min-w-[104px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--morf-danger)] px-4 text-xs font-semibold text-white transition-all hover:opacity-90"
+            title="中止本次方案生成（保留已输入的指令）"
+            data-testid="prompt-cancel-plan"
+          >
+            <Square size={12} fill="currentColor" aria-hidden />
+            <span>中止生成</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void generatePlan()}
+            disabled={!canSubmit}
+            className="flex min-w-[104px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-4 text-xs font-semibold text-[var(--morf-accent-contrast)] transition-all hover:bg-[var(--morf-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+            title="生成 FFmpeg 执行方案 (Ctrl+Enter)"
+            data-testid="prompt-generate-plan"
+          >
             <Send size={13.5} aria-hidden />
-          )}
-          <span>{isPlanning ? '规划中…' : executionMode === 'auto' ? '规划并执行' : '生成方案'}</span>
-        </button>
+            <span>{executionMode === 'auto' ? '规划并执行' : '生成方案'}</span>
+          </button>
+        )}
       </div>
 
-      {/* Quick scenario chips */}
+      {/* Quick scenario chips + custom prompt presets + range builder trigger */}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-[10.5px] text-[var(--morf-text-muted)]">快捷场景：</span>
         {SCENARIO_CHIPS.map((chip) => (
@@ -189,12 +244,75 @@ export function PromptConsole(): React.JSX.Element {
             {chip.label}
           </button>
         ))}
+
+        {/* Interactive H:M:S range builder trigger (replaces static trim chip) */}
+        <button
+          type="button"
+          onClick={() => setRangeOpen((open) => !open)}
+          aria-expanded={rangeOpen}
+          className={`flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+            rangeOpen
+              ? 'border-[var(--morf-accent)] bg-[var(--morf-accent-soft)] text-[var(--morf-accent)]'
+              : 'border-[var(--morf-accent)]/40 bg-[var(--morf-surface-raised)] text-[var(--morf-accent)] hover:bg-[var(--morf-accent-soft)]'
+          }`}
+          title="使用 H:M:S 数值输入面板设置保留 / 删除区间"
+          data-testid="time-range-chip"
+        >
+          <Scissors size={11} aria-hidden />
+          <span>保留/删除指定区间</span>
+        </button>
+
+        {/* User-created prompt presets as quick chips */}
+        {promptPresets.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            onClick={() => applyPromptPreset(preset)}
+            title={preset.description || preset.promptTemplate || preset.name}
+            className="max-w-[180px] truncate rounded-full border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-2.5 py-0.5 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:border-[var(--morf-accent)]/50 hover:bg-[var(--morf-accent-soft)] hover:text-[var(--morf-accent)]"
+          >
+            {preset.name}
+          </button>
+        ))}
+
+        <button
+          type="button"
+          onClick={() => openPresetEditor('create', {
+            version: 'morf-preset-v1',
+            id: `custom-${Date.now().toString(36)}`,
+            name: '',
+            description: '',
+            category: 'custom',
+            mode: 'per_file',
+            outputExt: 'mp4',
+            outputSuffix: '_custom',
+            argvTemplate: ['-i', '{{INPUT_0}}', '-c', 'copy', '{{OUTPUT}}'],
+            parameters: [],
+            kind: 'prompt',
+            promptTemplate: '',
+          })}
+          className="rounded-full border border-dashed border-[var(--morf-border-strong)] px-2.5 py-0.5 text-[11px] text-[var(--morf-text-muted)] transition-colors hover:border-[var(--morf-accent)]/50 hover:text-[var(--morf-accent)]"
+          title="新建自定义预设并打开预设库编辑器"
+          data-testid="new-custom-preset-chip"
+        >
+          + 自定义预设
+        </button>
+
         {fileCount === 0 ? (
           <span className="ml-auto text-[11px] text-[var(--morf-warning)]">
             请先在左侧媒体池添加文件
           </span>
         ) : null}
       </div>
+
+      {/* Inline TimeRangeBuilder panel */}
+      {rangeOpen ? (
+        <TimeRangeBuilder
+          initialMode="remove"
+          durationSec={durationSec}
+          onFilled={() => setRangeOpen(false)}
+        />
+      ) : null}
 
       {planError ? (
         <div className="rounded-lg border border-[var(--morf-danger)]/35 bg-[var(--morf-danger)]/10 px-3 py-1.5 text-xs text-[var(--morf-danger)]">

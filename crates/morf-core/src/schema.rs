@@ -330,6 +330,42 @@ pub struct JobSpec {
     pub argv: Vec<String>,
     pub risk_level: RiskLevel,
     pub explanation: String,
+    /// Upstream job IDs in the same plan that MUST reach `Succeeded` before
+    /// this job may start. Empty for standalone jobs.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// Marks temporary segment outputs (e.g. `part1.mp4`) that are deleted
+    /// automatically once every downstream job referencing them succeeded.
+    #[serde(default)]
+    pub intermediate: bool,
+}
+
+impl JobSpec {
+    /// Build a standalone job with no chained dependencies (default for all
+    /// pre-existing call sites).
+    pub fn standalone(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        input_indices: Vec<usize>,
+        output_file_name: impl Into<String>,
+        output_ext: impl Into<String>,
+        argv: Vec<String>,
+        risk_level: RiskLevel,
+        explanation: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            input_indices,
+            output_file_name: output_file_name.into(),
+            output_ext: output_ext.into(),
+            argv,
+            risk_level,
+            explanation: explanation.into(),
+            depends_on: Vec::new(),
+            intermediate: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -363,6 +399,18 @@ pub struct RepairProposal {
 /* -------------------------------------------------------------------------- */
 
 pub const PRESET_VERSION: &str = "morf-preset-v1";
+
+/// How a preset is consumed: `command` presets render a deterministic FFmpeg
+/// argv template; `prompt` presets expand into a natural-language instruction
+/// for the AI planner. Defaults to `Command` when omitted so existing
+/// `morf-preset-v1` JSON stays 100% compatible.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PresetKind {
+    #[default]
+    Command,
+    Prompt,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -405,6 +453,19 @@ pub struct PresetTemplate {
     pub output_suffix: Option<String>,
     pub argv_template: Vec<String>,
     pub parameters: Vec<PresetParameter>,
+    /// Preset kind; omitted means `Command` for full backward compatibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PresetKind>,
+    /// Natural-language template only used when `kind == Prompt`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_template: Option<String>,
+}
+
+impl PresetTemplate {
+    /// Effective kind (`Command` when omitted for legacy `morf-preset-v1` JSON).
+    pub fn effective_kind(&self) -> PresetKind {
+        self.kind.unwrap_or(PresetKind::Command)
+    }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -717,12 +778,78 @@ mod tests {
             argv: vec!["-i".into(), "{{INPUT_0}}".into(), "{{OUTPUT}}".into()],
             risk_level: RiskLevel::Safe,
             explanation: "copy".into(),
+            depends_on: Vec::new(),
+            intermediate: false,
         };
         let v = serde_json::to_value(&job).unwrap();
         assert_eq!(v["inputIndices"], serde_json::json!([0]));
         assert_eq!(v["outputFileName"], "out.mp4");
         assert_eq!(v["riskLevel"], "safe");
+        assert_eq!(v["dependsOn"], serde_json::json!([]));
+        assert_eq!(v["intermediate"], false);
         assert!(v.get("input_indices").is_none());
+    }
+
+    #[test]
+    fn job_spec_deserializes_legacy_payload_without_chain_fields() {
+        let legacy = serde_json::json!({
+            "id": "j1",
+            "title": "t",
+            "inputIndices": [0],
+            "outputFileName": "out.mp4",
+            "outputExt": "mp4",
+            "argv": ["-i", "{{INPUT_0}}", "{{OUTPUT}}"],
+            "riskLevel": "safe",
+            "explanation": "copy"
+        });
+        let job: JobSpec = serde_json::from_value(legacy).unwrap();
+        assert!(job.depends_on.is_empty());
+        assert!(!job.intermediate);
+
+        let chained = serde_json::json!({
+            "id": "concat",
+            "title": "拼接",
+            "inputIndices": [],
+            "outputFileName": "out.mp4",
+            "outputExt": "mp4",
+            "argv": ["-f", "concat", "-safe", "0", "-i", "{{CONCAT_LIST:seg_0,seg_1}}", "-c", "copy", "{{OUTPUT}}"],
+            "riskLevel": "safe",
+            "explanation": "lossless concat",
+            "dependsOn": ["seg_0", "seg_1"],
+            "intermediate": false
+        });
+        let job: JobSpec = serde_json::from_value(chained).unwrap();
+        assert_eq!(job.depends_on, vec!["seg_0".to_string(), "seg_1".to_string()]);
+        assert!(!job.intermediate);
+    }
+
+    #[test]
+    fn preset_kind_defaults_to_command_for_legacy_json() {
+        let legacy = serde_json::json!({
+            "version": "morf-preset-v1",
+            "id": "legacy",
+            "name": "旧预设",
+            "description": "d",
+            "category": "custom",
+            "mode": "per_file",
+            "outputExt": "mp4",
+            "argvTemplate": ["-i", "{{INPUT_0}}", "-c", "copy", "{{OUTPUT}}"],
+            "parameters": []
+        });
+        let preset: PresetTemplate = serde_json::from_value(legacy).unwrap();
+        assert_eq!(preset.effective_kind(), PresetKind::Command);
+        assert!(preset.kind.is_none());
+        assert!(preset.prompt_template.is_none());
+        let serialized = serde_json::to_value(&preset).unwrap();
+        assert!(serialized.get("kind").is_none());
+        assert!(serialized.get("promptTemplate").is_none());
+
+        let mut prompt_preset = preset.clone();
+        prompt_preset.kind = Some(PresetKind::Prompt);
+        prompt_preset.prompt_template = Some("把 {{start}}-{{end}} 删去".into());
+        let value = serde_json::to_value(&prompt_preset).unwrap();
+        assert_eq!(value["kind"], "prompt");
+        assert_eq!(value["promptTemplate"], "把 {{start}}-{{end}} 删去");
     }
 
     #[test]

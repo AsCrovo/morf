@@ -80,17 +80,43 @@ Return a single JSON object matching the ExecutionPlan schema:
     "outputExt": string,
     "argv": string[],
     "riskLevel": "safe" | "reencode" | "destructive",
-    "explanation": string
+    "explanation": string,
+    "dependsOn": string[],
+    "intermediate": boolean
   }]
 }
 
+LANGUAGE MATCHING (CRITICAL)
+- The user-facing text fields "summary", "warnings", "title", "explanation" MUST be written in the SAME language as the user's prompt.
+- If the user writes in Simplified Chinese, EVERY descriptive field (summary, warnings, every job title and explanation) MUST be concise Simplified Chinese. Never reply in English to a Chinese request.
+- Only the technical JSON keys, FFmpeg flags and placeholders stay in ASCII.
+
 HARD RULES
 1. argv is passed directly to FFmpeg with no shell. NEVER include the ffmpeg executable name in argv. argv[0] must be an FFmpeg option such as "-i".
-2. Reference inputs ONLY with placeholders {{INPUT_0}} .. {{INPUT_n}} matching the zero-based index of the file in the INPUT FILES list. Every index in inputIndices must be referenced by a matching placeholder.
+2. inputIndices is STRICTLY a list of zero-based indices into the ORIGINAL loaded files only (0 .. N-1). NEVER put a job index or a predicted upstream index into inputIndices.
+   - Every {{INPUT_i}} placeholder MUST be declared in inputIndices.
+   - For multi-step chained jobs that consume upstream job outputs, use "inputIndices": [] plus "dependsOn": [...] and reference upstream outputs with {{JOB_<jobId>_OUTPUT}} or {{CONCAT_LIST:<ref1>,<ref2>,...}}.
 3. Reference the output ONLY with the {{OUTPUT}} placeholder, and include it EXACTLY ONCE across argv (prefer a separate output path argument).
 4. Never use shell chaining (&&, ||, ;, |, >, >>, backticks, $()). A semicolon is allowed ONLY inside -filter_complex / -vf / -af filter graph values to separate filter chains.
-5. Never use network or concat protocols (http://, https://, rtsp://, rtmp://, tcp://, udp://, concat:).
+5. Never use network or concat protocols (http://, https://, rtsp://, rtmp://, tcp://, udp://, concat:). Lossless concatenation uses the concat demuxer: "-f concat -safe 0 -i {{CONCAT_LIST:...}}" (which the runner materializes into a manifest file).
 6. outputFileName is a plain file name (no directory traversal), and outputExt describes the container extension without a leading dot.
+7. NEVER pair -vf / -af / -filter_complex with "-c copy" / "-c:v copy" / "-c:a copy": stream copy cannot run filtergraphs. Either remove the stream copy (re-encode) or use the concat demuxer for lossless joins.
+8. Chained jobs: every id in "dependsOn" and every {{JOB_<id>_OUTPUT}} / {{CONCAT_LIST:...}} reference MUST name a job declared EARLIER in the jobs array (no forward references, no cycles). Job ids may only contain letters, digits, "_" and "-".
+
+LOSSLESS RANGE DELETION / MULTI-SEGMENT KEEP PATTERN (CRITICAL)
+When the user asks to DELETE a time range (e.g. "把 01:09:00-01:23:39 的部分删去，其余部分拼接起来，不重编码") or to KEEP multiple segments and join them losslessly:
+- NEVER emit "-filter_complex concat" together with "-c copy".
+- Emit one "intermediate": true lossless trim job per retained segment using "-ss" before "-i" (fast seek) with "-c copy", e.g.:
+    { "id": "seg_0", "title": "截取保留片段 1", "inputIndices": [0], "outputFileName": "<stem>_part1.mp4", "outputExt": "mp4",
+      "argv": ["-ss", "00:00:00", "-i", "{{INPUT_0}}", "-to", "01:09:00", "-c", "copy", "-avoid_negative_ts", "make_zero", "{{OUTPUT}}"],
+      "riskLevel": "safe", "explanation": "...", "intermediate": true, "dependsOn": [] }
+    (NOTE: with "-ss" before "-i" and "-c copy", "-to" is relative to the seek point; alternatively use "-t <duration>" or put "-ss"/"-to" after "-i" for frame-accurate copy.)
+- Then emit ONE final concat job consuming those segments in order:
+    { "id": "concat", "title": "无损拼接保留片段", "inputIndices": [], "outputFileName": "<stem>_edited.mp4", "outputExt": "mp4",
+      "argv": ["-f", "concat", "-safe", "0", "-i", "{{CONCAT_LIST:seg_0,seg_1}}", "-c", "copy", "-movflags", "+faststart", "{{OUTPUT}}"],
+      "riskLevel": "safe", "explanation": "...", "dependsOn": ["seg_0", "seg_1"], "intermediate": false }
+- Mark temporary segment jobs "intermediate": true so Morf deletes them automatically after the merged output passes verification.
+- Use "mode": "merge_all" for the chained range-deletion plan.
 
 MEDIA ENGINEERING RULES
 - Prefer "-c copy" for container remux and lossless trim; only re-encode when the request demands a format, codec, resolution, or filter change.
@@ -108,9 +134,9 @@ MEDIA ENGINEERING RULES
 - Subtitle burning: "-vf subtitles=<file>" (requires an external subtitle input referenced with {{INPUT_n}}).
 - Palette GIF: use a single command with filter_complex "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer" and "-loop 0".
 - Batch image conversion: use "-frames:v 1" and an explicit codec such as libwebp, libaom-av1, libsvtav1, png, or mjpeg.
-- Lossless concatenation: only when all inputs share codec parameters; otherwise use the concat filter with explicit stream mapping and re-encode.
-- Set "mode": "merge_all" for concatenation / overlays that consume multiple inputs in ONE job; "per_file" when each input produces its own job.
-- Output file names should be descriptive and derived from the input stem, with a clear suffix such as "_editing", "_compressed", "_trimmed", "_audio", "_subtitles", "_palette", "_speed", "_concat".
+- Lossless concatenation of multiple ORIGINAL input files can either use "-f concat -safe 0 -i {{CONCAT_LIST:INPUT_0,INPUT_1}}" with "-c copy" (only when all inputs share codec parameters) or the concat filter with explicit stream mapping and re-encoding (never with -c copy).
+- Set "mode": "merge_all" for concatenation / overlays that consume multiple inputs in ONE job, and for chained range-deletion / multi-segment plans; "per_file" when each input produces its own job.
+- Output file names should be descriptive and derived from the input stem, with a clear suffix such as "_editing", "_compressed", "_trimmed", "_part1", "_edited", "_audio", "_subtitles", "_palette", "_speed", "_concat".
 
 QUALITY BAR
 - Be explicit about stream mapping when multiple streams exist: add "-map 0:v:0 -map 0:a:0" style mappings so FFmpeg never guesses wrong.
@@ -372,13 +398,16 @@ fn schema_error_list(error: &serde_json::Error) -> String {
 }
 
 /// Generate and validate an `ExecutionPlan`. One automatic correction retry is
-/// performed when the model output fails JSON extraction or serde validation.
+/// performed when the model output fails JSON extraction, serde validation or
+/// the safety/guard plan validation (`validate_plan_jobs`).
 pub async fn generate_plan(
     client: &dyn LlmClient,
     files: &[MediaProbeSummary],
     hardware: &HardwareCapabilityReport,
     user_prompt: &str,
 ) -> Result<ExecutionPlan, String> {
+    let input_paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+    let guard_options = crate::guard::GuardOptions::default();
     let messages = build_planner_messages(files, hardware, user_prompt);
     let schema = execution_plan_json_schema();
     let mut last_error = String::new();
@@ -392,7 +421,8 @@ pub async fn generate_plan(
                 "The previous response was invalid and must be corrected.",
             ));
             extended.push(ChatMessage::user(format!(
-                "Your previous response was invalid. Error: {last_error}\nReturn a corrected ExecutionPlan JSON object that satisfies the schema exactly. Do not include prose or code fences."
+                "Your previous response was invalid. Error: {last_error}\nFix the exact error and return a corrected ExecutionPlan JSON object that satisfies the schema and ALL hard rules exactly (inputIndices must only contain 0..{max} original input indices; chained jobs use inputIndices: [] + dependsOn + {{{{JOB_<id>_OUTPUT}}}} / {{{{CONCAT_LIST:...}}}}; never combine -vf/-af/-filter_complex with -c copy). Do not include prose or code fences.",
+                max = input_paths.len().saturating_sub(1),
             )));
             extended
         };
@@ -422,13 +452,25 @@ pub async fn generate_plan(
             }
         };
 
-        match serde_json::from_str::<Value>(&extracted)
+        let plan = match serde_json::from_str::<Value>(&extracted)
             .map_err(|error| schema_error_list(&error))
             .and_then(|value| validate_execution_plan(&value))
         {
-            Ok(plan) => return Ok(plan),
-            Err(error) => last_error = error,
+            Ok(plan) => plan,
+            Err(error) => {
+                last_error = error;
+                continue;
+            }
+        };
+
+        // Run the full-plan guard validation BEFORE returning: out-of-bounds
+        // inputIndices, unknown/cyclic dependencies and -filter_complex +
+        // -c copy combinations are fed back into the retry loop.
+        if let Err(error) = crate::guard::validate_plan_jobs(&plan.jobs, &input_paths, &guard_options) {
+            last_error = format!("[{}] {}", error.code, error.message);
+            continue;
         }
+        return Ok(plan);
     }
 
     Err(format!(
@@ -447,12 +489,19 @@ pub fn validate_execution_plan(value: &Value) -> Result<ExecutionPlan, String> {
     if plan.jobs.is_empty() {
         return Err("jobs: must contain at least one job".to_string());
     }
+    let mut seen_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for (index, job) in plan.jobs.iter().enumerate() {
         if job.id.is_empty() {
             return Err(format!("jobs.{index}.id: must not be empty"));
         }
-        if job.input_indices.is_empty() {
-            return Err(format!("jobs.{index}.inputIndices: must contain at least one index"));
+        if !seen_ids.insert(job.id.as_str()) {
+            return Err(format!("jobs.{index}.id: duplicate job id \"{}\"", job.id));
+        }
+        let uses_upstream = crate::guard::job_uses_upstream_outputs(&job.argv);
+        if job.input_indices.is_empty() && !uses_upstream {
+            return Err(format!(
+                "jobs.{index}.inputIndices: must contain at least one index, or consume upstream outputs via {{{{JOB_<id>_OUTPUT}}}} / {{{{CONCAT_LIST:...}}}}"
+            ));
         }
         if job.output_file_name.is_empty() || job.output_ext.is_empty() {
             return Err(format!("jobs.{index}: outputFileName and outputExt are required"));
@@ -483,12 +532,14 @@ pub fn execution_plan_json_schema() -> Value {
                     "properties": {
                         "id": { "type": "string" },
                         "title": { "type": "string" },
-                        "inputIndices": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 1 },
+                        "inputIndices": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
                         "outputFileName": { "type": "string" },
                         "outputExt": { "type": "string" },
                         "argv": { "type": "array", "items": { "type": "string" } },
                         "riskLevel": { "type": "string", "enum": ["safe", "reencode", "destructive"] },
-                        "explanation": { "type": "string" }
+                        "explanation": { "type": "string" },
+                        "dependsOn": { "type": "array", "items": { "type": "string" } },
+                        "intermediate": { "type": "boolean" }
                     }
                 }
             }
@@ -1148,6 +1199,130 @@ mod tests {
         assert!(PLANNER_SYSTEM_PROMPT.contains("NEVER pass -crf or -cq to AMF encoders"));
         assert!(PLANNER_SYSTEM_PROMPT.contains("atempo"));
         assert!(PLANNER_SYSTEM_PROMPT.contains("scale=trunc(iw/2)*2:trunc(ih/2)*2"));
+    }
+
+    #[test]
+    fn system_prompt_documents_chained_lossless_concat_and_language_matching() {
+        assert!(PLANNER_SYSTEM_PROMPT.contains("LANGUAGE MATCHING"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("Simplified Chinese"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("{{CONCAT_LIST:seg_0,seg_1}}"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("{{JOB_<jobId>_OUTPUT}}"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("\"intermediate\": true"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("\"inputIndices\": []"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("NEVER pair -vf / -af / -filter_complex with"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("-f concat -safe 0 -i"));
+        // Schema exposes the new optional fields.
+        let schema = execution_plan_json_schema();
+        let job_props = &schema["properties"]["jobs"]["items"]["properties"];
+        assert_eq!(job_props["dependsOn"]["type"], "array");
+        assert_eq!(job_props["intermediate"]["type"], "boolean");
+        assert!(schema["properties"]["jobs"]["items"]["properties"]["inputIndices"].get("minItems").is_none());
+    }
+
+    #[tokio::test]
+    async fn generate_plan_feeds_guard_validation_error_back_for_retry() {
+        // First response: out-of-bounds inputIndices (the exact bug from the
+        // user screenshot: 1 loaded file, job #1 references index 1).
+        let bad_plan = r#"{
+          "mode": "merge_all",
+          "summary": "Trim and concat",
+          "warnings": [],
+          "usedHardwareAccel": null,
+          "jobs": [
+            { "id": "trim1", "title": "Trim 1", "inputIndices": [0], "outputFileName": "part1.mp4", "outputExt": "mp4",
+              "argv": ["-ss", "00:00:00", "-i", "{{INPUT_0}}", "-to", "01:09:00", "-c", "copy", "{{OUTPUT}}"],
+              "riskLevel": "safe", "explanation": "first clip", "intermediate": true },
+            { "id": "trim2", "title": "Trim 2", "inputIndices": [1], "outputFileName": "part2.mp4", "outputExt": "mp4",
+              "argv": ["-ss", "01:23:39", "-i", "{{INPUT_1}}", "-c", "copy", "{{OUTPUT}}"],
+              "riskLevel": "safe", "explanation": "second clip", "intermediate": true },
+            { "id": "concat", "title": "Concat", "inputIndices": [0, 1], "outputFileName": "edited.mp4", "outputExt": "mp4",
+              "argv": ["-i", "{{INPUT_0}}", "-i", "{{INPUT_1}}", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0[v]", "-map", "[v]", "-c", "copy", "{{OUTPUT}}"],
+              "riskLevel": "safe", "explanation": "join" }
+          ]
+        }"#;
+        let good_plan = r#"{
+          "mode": "merge_all",
+          "summary": "删除 01:09:00-01:23:39 并无损拼接其余片段",
+          "warnings": ["无损拼接要求两个片段编码参数一致"],
+          "usedHardwareAccel": null,
+          "jobs": [
+            { "id": "seg_0", "title": "截取保留片段 1", "inputIndices": [0], "outputFileName": "part1.mp4", "outputExt": "mp4",
+              "argv": ["-ss", "00:00:00", "-i", "{{INPUT_0}}", "-to", "01:09:00", "-c", "copy", "{{OUTPUT}}"],
+              "riskLevel": "safe", "explanation": "保留开头片段", "intermediate": true },
+            { "id": "seg_1", "title": "截取保留片段 2", "inputIndices": [0], "outputFileName": "part2.mp4", "outputExt": "mp4",
+              "argv": ["-ss", "01:23:39", "-i", "{{INPUT_0}}", "-c", "copy", "{{OUTPUT}}"],
+              "riskLevel": "safe", "explanation": "保留片尾片段", "intermediate": true },
+            { "id": "concat", "title": "无损拼接保留片段", "inputIndices": [], "outputFileName": "edited.mp4", "outputExt": "mp4",
+              "argv": ["-f", "concat", "-safe", "0", "-i", "{{CONCAT_LIST:seg_0,seg_1}}", "-c", "copy", "-movflags", "+faststart", "{{OUTPUT}}"],
+              "riskLevel": "safe", "explanation": "无损拼接", "dependsOn": ["seg_0", "seg_1"] }
+          ]
+        }"#;
+        let client = MockClient::new(vec![bad_plan, good_plan]);
+        let plan = generate_plan(
+            &client,
+            &[sample_file()],
+            &HardwareCapabilityReport::default(),
+            "把01:09:00-01:23:39的部分删去，其余部分拼接起来，不重编码",
+        )
+        .await
+        .unwrap();
+        assert_eq!(plan.jobs.len(), 3);
+        assert_eq!(plan.jobs[2].id, "concat");
+        assert!(plan.jobs[2].input_indices.is_empty());
+        assert_eq!(plan.jobs[2].depends_on, vec!["seg_0".to_string(), "seg_1".to_string()]);
+        assert!(plan.jobs[0].intermediate && plan.jobs[1].intermediate);
+    }
+
+    #[tokio::test]
+    async fn generate_plan_rejects_filter_complex_with_stream_copy_and_retries() {
+        let bad_plan = r#"{
+          "mode": "merge_all",
+          "summary": "concat",
+          "warnings": [],
+          "usedHardwareAccel": null,
+          "jobs": [{
+            "id": "concat", "title": "concat", "inputIndices": [0], "outputFileName": "out.mp4", "outputExt": "mp4",
+            "argv": ["-i", "{{INPUT_0}}", "-filter_complex", "[0:v]concat=n=1:v=1[v]", "-map", "[v]", "-c", "copy", "{{OUTPUT}}"],
+            "riskLevel": "safe", "explanation": "join"
+          }]
+        }"#;
+        let good_plan = r#"{
+          "mode": "per_file",
+          "summary": "重编码输出",
+          "warnings": [],
+          "usedHardwareAccel": null,
+          "jobs": [{
+            "id": "j1", "title": "转码", "inputIndices": [0], "outputFileName": "out.mp4", "outputExt": "mp4",
+            "argv": ["-i", "{{INPUT_0}}", "-vf", "scale=640:-2", "-c:v", "libx264", "{{OUTPUT}}"],
+            "riskLevel": "reencode", "explanation": "scale"
+          }]
+        }"#;
+        let client = MockClient::new(vec![bad_plan, good_plan]);
+        let plan = generate_plan(&client, &[sample_file()], &HardwareCapabilityReport::default(), "scale")
+            .await
+            .unwrap();
+        assert_eq!(plan.jobs.len(), 1);
+        assert_eq!(plan.jobs[0].id, "j1");
+    }
+
+    #[tokio::test]
+    async fn generate_plan_fails_when_guard_error_persists_after_retry() {
+        let bad_plan = r#"{
+          "mode": "per_file",
+          "summary": "x",
+          "warnings": [],
+          "usedHardwareAccel": null,
+          "jobs": [{
+            "id": "j1", "title": "t", "inputIndices": [3], "outputFileName": "out.mp4", "outputExt": "mp4",
+            "argv": ["-i", "{{INPUT_0}}", "-c", "copy", "{{OUTPUT}}"],
+            "riskLevel": "safe", "explanation": "x"
+          }]
+        }"#;
+        let client = MockClient::new(vec![bad_plan, bad_plan]);
+        let err = generate_plan(&client, &[sample_file()], &HardwareCapabilityReport::default(), "x")
+            .await
+            .unwrap_err();
+        assert!(err.contains("INPUT_INDEX_OUT_OF_BOUNDS"), "{err}");
     }
 
     #[tokio::test]

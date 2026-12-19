@@ -15,6 +15,7 @@ import type {
   ThemeMode,
 } from '../../../shared/channels';
 import { getMorfApi } from '../bridge/tauri-api';
+import { renderPromptTemplate } from '../lib/format';
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -86,6 +87,10 @@ export interface PresetState {
   paramValues: Record<string, string | number>;
   loading: boolean;
   error: string | null;
+  /** Initial draft when the drawer opens in editor/create mode. */
+  editorDraft: PresetTemplate | null;
+  /** Editor mode: `create` = brand new, `edit` = editing a custom preset. */
+  editorMode: 'create' | 'edit' | null;
 }
 
 export interface SettingsState {
@@ -107,6 +112,8 @@ export interface UiState {
   settingsOpen: boolean;
   logsJobId: string | null;
   theme: ThemeMode;
+  /** Monotonic counter bumped when a caller wants to focus the PromptConsole textarea. */
+  promptFocusRequest: number;
 }
 
 export interface MorfStoreState {
@@ -134,6 +141,7 @@ export interface MorfStoreState {
 
   setUserPrompt: (value: string) => void;
   generatePlan: () => Promise<void>;
+  cancelPlanGeneration: () => Promise<void>;
   clearPlan: () => void;
   startEditCommand: (jobId: string, argv: string[]) => void;
   updateDraftArgv: (argv: string[]) => void;
@@ -162,6 +170,10 @@ export interface MorfStoreState {
   exportPresetsToFile: (ids?: string[]) => Promise<string | null>;
   importPresetsFromFile: () => Promise<boolean>;
   renderSelectedPreset: () => Promise<void>;
+  promptSelectedPreset: () => void;
+  openPresetEditor: (mode: 'create' | 'edit', draft?: PresetTemplate | null) => void;
+  closePresetEditor: () => void;
+  requestPromptFocus: () => void;
 
   loadSettings: () => Promise<void>;
   updateSettings: (patch: Partial<AppConfig>) => Promise<void>;
@@ -251,6 +263,8 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     paramValues: {},
     loading: false,
     error: null,
+    editorDraft: null,
+    editorMode: null,
   },
   settings: {
     loaded: false,
@@ -270,6 +284,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     settingsOpen: false,
     logsJobId: null,
     theme: 'dark',
+    promptFocusRequest: 0,
   },
   notices: [],
   bootstrapped: false,
@@ -580,6 +595,12 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         ...(useHardwareAccel !== undefined ? { useHardwareAccel } : {}),
       });
       if (!result.ok) {
+        if (result.error.code === 'PLAN_CANCELED') {
+          // Calm info notice, never a red error toast; keep the user prompt.
+          set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: null } }));
+          get().pushNotice('info', '已中止本次方案生成');
+          return;
+        }
         set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: result.error.message } }));
         return;
       }
@@ -598,6 +619,28 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
       }
     } catch (error) {
       set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: errText(error) } }));
+    }
+  },
+
+  cancelPlanGeneration: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    try {
+      const result = await api().plan.cancel();
+      if (!result.ok) {
+        get().pushNotice('error', result.error.message);
+        return;
+      }
+      // Reset immediately so the button state responds even if the in-flight
+      // promise settles slightly later.
+      set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: null } }));
+      if (result.data.canceled) {
+        get().pushNotice('info', '已中止本次方案生成');
+      } else {
+        get().pushNotice('info', '当前没有正在进行的方案生成任务');
+      }
+    } catch (error) {
+      set((s) => ({ prompt: { ...s.prompt, isPlanning: false } }));
+      get().pushNotice('error', errText(error));
     }
   },
 
@@ -933,7 +976,17 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         get().pushNotice('error', result.error.message);
         return false;
       }
-      set((s) => ({ presets: { ...s.presets, presets: result.data, error: null } }));
+      set((s) => ({
+        presets: {
+          ...s.presets,
+          presets: result.data,
+          selectedPresetId: preset.id,
+          paramValues: Object.fromEntries(preset.parameters.map((parameter) => [parameter.key, parameter.defaultValue])),
+          editorMode: null,
+          editorDraft: null,
+          error: null,
+        },
+      }));
       get().pushNotice('success', `已保存预设「${preset.name}」。`);
       return true;
     } catch (error) {
@@ -955,8 +1008,11 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
           ...s.presets,
           presets: result.data,
           selectedPresetId: s.presets.selectedPresetId === id ? (result.data[0]?.id ?? null) : s.presets.selectedPresetId,
+          editorMode: s.presets.editorDraft?.id === id ? null : s.presets.editorMode,
+          editorDraft: s.presets.editorDraft?.id === id ? null : s.presets.editorDraft,
         },
       }));
+      get().pushNotice('info', '已删除自定义预设。');
       return true;
     } catch (error) {
       get().pushNotice('error', errText(error));
@@ -1039,6 +1095,12 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     const presetId = state.presets.selectedPresetId;
     if (!presetId) return;
     if (typeof window === 'undefined' || !window.morf) return;
+    const preset = state.presets.presets.find((entry) => entry.id === presetId);
+    if (preset && preset.kind === 'prompt') {
+      // Prompt presets become natural-language instructions for the AI planner.
+      get().promptSelectedPreset();
+      return;
+    }
     const inputPaths = state.media.files.map((file) => file.path);
     if (inputPaths.length === 0) {
       get().pushNotice('warning', '请先向媒体池添加媒体文件，再应用预设。');
@@ -1064,6 +1126,47 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     } catch (error) {
       set((s) => ({ prompt: { ...s.prompt, isPlanning: false, planError: errText(error) } }));
     }
+  },
+
+  promptSelectedPreset: () => {
+    const state = get();
+    const presetId = state.presets.selectedPresetId;
+    if (!presetId) return;
+    const preset = state.presets.presets.find((entry) => entry.id === presetId);
+    if (!preset) return;
+    const template = preset.promptTemplate ?? '';
+    if (template.trim().length === 0) {
+      get().pushNotice('warning', '该预设没有可填入的自然语言指令模板。');
+      return;
+    }
+    const rendered = renderPromptTemplate(template, preset, state.presets.paramValues);
+    get().setUserPrompt(rendered);
+    set((s) => ({
+      ui: { ...s.ui, presetsOpen: false, promptFocusRequest: s.ui.promptFocusRequest + 1 },
+    }));
+  },
+
+  openPresetEditor: (mode: 'create' | 'edit', draft?: PresetTemplate | null) => {
+    set((s) => ({
+      presets: {
+        ...s.presets,
+        editorMode: mode,
+        editorDraft: draft ?? null,
+      },
+      ui: {
+        ...s.ui,
+        presetsOpen: true,
+        settingsOpen: false,
+      },
+    }));
+  },
+
+  closePresetEditor: () => {
+    set((s) => ({ presets: { ...s.presets, editorMode: null, editorDraft: null } }));
+  },
+
+  requestPromptFocus: () => {
+    set((s) => ({ ui: { ...s.ui, promptFocusRequest: s.ui.promptFocusRequest + 1 } }));
   },
 
   /* ---------------------------------------------------------------------- */

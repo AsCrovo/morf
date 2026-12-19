@@ -1,11 +1,12 @@
 //! Built-in presets (`morf-preset-v1`), parameterized rendering into `JobSpec`
-//! objects, and portable JSON export/import validation.
+//! objects (command templates) or natural-language prompts (prompt presets),
+//! and portable JSON export/import validation.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::schema::{
-    ConflictPolicy, JobSpec, PlanMode, PresetParameter, PresetParameterType,
+    ConflictPolicy, JobSpec, PlanMode, PresetKind, PresetParameter, PresetParameterType,
     PresetTemplate, RiskLevel, PRESET_VERSION,
 };
 
@@ -58,8 +59,9 @@ fn args(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
 }
 
-/// Ten portable built-in presets (`morf-preset-v1`). Every argvTemplate uses
-/// only `{{INPUT_n}}`, `{{OUTPUT}}`, and `{{param}}` placeholders.
+/// Eleven portable built-in presets (`morf-preset-v1`). Every argvTemplate uses
+/// only `{{INPUT_n}}`, `{{OUTPUT}}`, and `{{param}}` placeholders; prompt
+/// presets (`kind: Prompt`) expand into a natural-language AI instruction.
 pub fn builtin_presets() -> Vec<PresetTemplate> {
     vec![
         PresetTemplate {
@@ -89,6 +91,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 param_number("crf", "CRF 画质系数（数值越小画质越高）", 20.0, Some(0.0), Some(51.0)),
                 param_select("audioBitrate", "音频码率", "192k", &["128k", "192k", "256k", "320k"]),
             ],
+            kind: None,
+            prompt_template: None,
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
@@ -114,11 +118,13 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 param_select("videoEncoder", "硬件视频编码器", "h264_amf", &["h264_amf", "hevc_amf", "av1_amf"]),
                 param_number("qp", "恒定 QP 值（数值越小画质越高）", 22.0, Some(0.0), Some(51.0)),
             ],
+            kind: None,
+            prompt_template: None,
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
             id: "lossless-trim".to_string(),
-            name: "无损区间裁剪".to_string(),
+            name: "保留指定区间（无损裁剪）".to_string(),
             description: "通过流拷贝无重编码截取指定片段，秒级完成且零画质损失；时间支持 HH:MM:SS.mmm 或秒数。".to_string(),
             category: "trim".to_string(),
             mode: PlanMode::PerFile,
@@ -136,6 +142,25 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 param_string("start", "开始时间", "00:00:00"),
                 param_string("end", "结束时间", "00:00:05"),
             ],
+            kind: Some(PresetKind::Command),
+            prompt_template: Some("保留视频 {{start}} 到 {{end}} 之间的片段，优先不重编码无损导出".to_string()),
+        },
+        PresetTemplate {
+            version: PRESET_VERSION.to_string(),
+            id: "remove-time-range".to_string(),
+            name: "删除指定区间（无损去片并拼接）".to_string(),
+            description: "删除视频中指定起止时间内的片段，保留其余部分并无损拼接导出。".to_string(),
+            category: "trim".to_string(),
+            mode: PlanMode::PerFile,
+            output_ext: "mp4".to_string(),
+            output_suffix: Some("_edited".to_string()),
+            argv_template: vec![],
+            parameters: vec![
+                param_string("start", "开始时间", "00:00:10"),
+                param_string("end", "结束时间", "00:00:20"),
+            ],
+            kind: Some(PresetKind::Prompt),
+            prompt_template: Some("把 {{start}}-{{end}} 的部分删去，其余部分拼接起来，优先不重编码无损导出".to_string()),
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
@@ -160,6 +185,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 param_select("codec", "音频编码器", "aac", &["aac", "flac", "libmp3lame"]),
                 param_string("audioOptions", "额外编码参数", "-b:a 192k"),
             ],
+            kind: None,
+            prompt_template: None,
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
@@ -177,6 +204,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![param_number("subtitleStream", "字幕流序号（从 0 开始）", 0.0, Some(0.0), None)],
+            kind: None,
+            prompt_template: None,
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
@@ -202,6 +231,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![param_number("crf", "CRF 画质系数", 20.0, Some(0.0), Some(51.0))],
+            kind: None,
+            prompt_template: None,
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
@@ -222,6 +253,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 param_number("fps", "帧率（FPS）", 15.0, Some(1.0), Some(60.0)),
                 param_number("width", "输出宽度（像素）", 480.0, Some(16.0), Some(1920.0)),
             ],
+            kind: None,
+            prompt_template: None,
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
@@ -244,6 +277,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 param_select("codec", "图片编码器", "libwebp", &["libwebp", "libaom-av1", "libsvtav1", "png"]),
                 param_string("encoderOptions", "编码器参数", "-quality 85"),
             ],
+            kind: None,
+            prompt_template: None,
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
@@ -272,6 +307,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 param_string("atempoFilter", "音频 atempo 滤镜链", "atempo=1.5"),
                 param_number("crf", "CRF 画质系数", 22.0, Some(0.0), Some(51.0)),
             ],
+            kind: None,
+            prompt_template: None,
         },
         PresetTemplate {
             version: PRESET_VERSION.to_string(),
@@ -290,6 +327,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
                 "{{OUTPUT}}",
             ]),
             parameters: vec![],
+            kind: None,
+            prompt_template: None,
         },
     ]
 }
@@ -383,7 +422,13 @@ fn classify_risk(argv: &[String]) -> RiskLevel {
     RiskLevel::Safe
 }
 
-fn validate_preset(preset: &PresetTemplate) -> Result<(), String> {
+/// Validate a preset template.
+///
+/// - `kind == Prompt`: requires a non-empty `prompt_template`; allows empty
+///   `argv_template` and empty `output_ext`.
+/// - `kind == Command` (default when omitted): requires a non-empty
+///   `argv_template` and `output_ext`.
+pub fn validate_preset(preset: &PresetTemplate) -> Result<(), String> {
     if preset.version != PRESET_VERSION {
         return Err(format!(
             "preset version must be \"{PRESET_VERSION}\", got \"{}\"",
@@ -399,11 +444,21 @@ fn validate_preset(preset: &PresetTemplate) -> Result<(), String> {
     if preset.category.trim().is_empty() {
         return Err("preset category must not be empty".to_string());
     }
-    if preset.output_ext.trim().is_empty() {
-        return Err("preset outputExt must not be empty".to_string());
-    }
-    if preset.argv_template.is_empty() {
-        return Err("preset argvTemplate must contain at least one element".to_string());
+    match preset.effective_kind() {
+        PresetKind::Prompt => {
+            let prompt = preset.prompt_template.as_deref().unwrap_or("").trim();
+            if prompt.is_empty() {
+                return Err("prompt preset promptTemplate must not be empty".to_string());
+            }
+        }
+        PresetKind::Command => {
+            if preset.output_ext.trim().is_empty() {
+                return Err("preset outputExt must not be empty".to_string());
+            }
+            if preset.argv_template.is_empty() {
+                return Err("preset argvTemplate must contain at least one element".to_string());
+            }
+        }
     }
     for parameter in &preset.parameters {
         if parameter.key.trim().is_empty() {
@@ -416,21 +471,11 @@ fn validate_preset(preset: &PresetTemplate) -> Result<(), String> {
     Ok(())
 }
 
-/// Validate and render a `PresetTemplate` into concrete `JobSpec` objects (one
-/// per job) with placeholder substitution and parameter-slot resolution.
-pub fn render_preset(
+/// Collect effective parameter values (defaults merged with supplied values).
+fn resolve_params(
     preset: &PresetTemplate,
-    input_paths: &[String],
     param_values: &BTreeMap<String, serde_json::Value>,
-) -> Result<Vec<JobSpec>, String> {
-    validate_preset(preset)?;
-    if input_paths.is_empty() {
-        return Err(format!(
-            "Preset \"{}\" requires at least one input file.",
-            preset.id
-        ));
-    }
-
+) -> BTreeMap<String, serde_json::Value> {
     let mut params: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     for parameter in &preset.parameters {
         let value = param_values
@@ -442,6 +487,66 @@ pub fn render_preset(
     for (key, value) in param_values {
         params.insert(key.clone(), value.clone());
     }
+    params
+}
+
+/// Render a `kind: Prompt` preset into a natural-language instruction by
+/// interpolating `{{param}}` slots. Unknown params are preserved verbatim
+/// (matching argv templates) unless `strict` is requested via `render_preset`.
+pub fn render_preset_prompt(
+    preset: &PresetTemplate,
+    param_values: &BTreeMap<String, serde_json::Value>,
+) -> Result<String, String> {
+    validate_preset(preset)?;
+    if preset.effective_kind() != PresetKind::Prompt {
+        return Err(format!(
+            "Preset \"{}\" is a command preset and has no promptTemplate.",
+            preset.id
+        ));
+    }
+    let template = preset.prompt_template.as_deref().unwrap_or("").trim();
+    if template.is_empty() {
+        return Err(format!(
+            "Preset \"{}\" has an empty promptTemplate.",
+            preset.id
+        ));
+    }
+    let params = resolve_params(preset, param_values);
+    let mut missing: Vec<String> = Vec::new();
+    let rendered = render_arg_with_params(template, &params, &mut missing);
+    if !missing.is_empty() {
+        missing.sort();
+        return Err(format!(
+            "Preset \"{}\" is missing values for parameter(s): {}.",
+            preset.id,
+            missing.join(", ")
+        ));
+    }
+    Ok(rendered.trim().to_string())
+}
+
+/// Validate and render a `PresetTemplate` into concrete `JobSpec` objects (one
+/// per job) with placeholder substitution and parameter-slot resolution.
+pub fn render_preset(
+    preset: &PresetTemplate,
+    input_paths: &[String],
+    param_values: &BTreeMap<String, serde_json::Value>,
+) -> Result<Vec<JobSpec>, String> {
+    validate_preset(preset)?;
+    if preset.effective_kind() == PresetKind::Prompt {
+        return Err(format!(
+            "Preset \"{}\" is a natural-language prompt preset; use render_preset_prompt() and the AI planner instead of rendering argv.",
+            preset.id
+        ));
+    }
+    if input_paths.is_empty() {
+        return Err(format!(
+            "Preset \"{}\" requires at least one input file.",
+            preset.id
+        ));
+    }
+
+    let params = resolve_params(preset, param_values);
 
     let mut missing: Vec<String> = Vec::new();
     let base_argv: Vec<String> = preset
@@ -477,34 +582,34 @@ pub fn render_preset(
                     .iter()
                     .map(|arg| arg.replace("{{INPUT_0}}", &format!("{{{{INPUT_{index}}}}}")) )
                     .collect();
-                jobs.push(JobSpec {
-                    id: format!("{}-{index}", preset.id),
-                    title: format!("{}：{}", preset.name, Path::new(input_path)
+                jobs.push(JobSpec::standalone(
+                    format!("{}-{index}", preset.id),
+                    format!("{}：{}", preset.name, Path::new(input_path)
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| input_path.clone())),
-                    input_indices: vec![index],
-                    output_file_name: format!("{stem}{rendered_suffix}.{rendered_ext}"),
-                    output_ext: rendered_ext.clone(),
+                    vec![index],
+                    format!("{stem}{rendered_suffix}.{rendered_ext}"),
+                    rendered_ext.clone(),
                     argv,
-                    risk_level: risk,
-                    explanation: preset.description.clone(),
-                });
+                    risk,
+                    preset.description.clone(),
+                ));
             }
             Ok(jobs)
         }
         PlanMode::MergeAll => {
             let first_stem = stem_of(input_paths.first().map(|s| s.as_str()).unwrap_or("output"));
-            jobs.push(JobSpec {
-                id: format!("{}-merged", preset.id),
-                title: format!("{}：共 {} 个文件", preset.name, input_paths.len()),
-                input_indices: (0..input_paths.len()).collect(),
-                output_file_name: format!("{first_stem}_merged{rendered_suffix}.{rendered_ext}"),
-                output_ext: rendered_ext.clone(),
-                argv: base_argv,
-                risk_level: risk,
-                explanation: preset.description.clone(),
-            });
+            jobs.push(JobSpec::standalone(
+                format!("{}-merged", preset.id),
+                format!("{}：共 {} 个文件", preset.name, input_paths.len()),
+                (0..input_paths.len()).collect(),
+                format!("{first_stem}_merged{rendered_suffix}.{rendered_ext}"),
+                rendered_ext.clone(),
+                base_argv,
+                risk,
+                preset.description.clone(),
+            ));
             Ok(jobs)
         }
     }
@@ -574,13 +679,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn has_exactly_ten_unique_builtin_presets() {
+    fn has_exactly_eleven_unique_builtin_presets() {
         let presets = builtin_presets();
-        assert_eq!(presets.len(), 10);
+        assert_eq!(presets.len(), 11);
         let mut ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 10);
+        assert_eq!(ids.len(), 11);
         for preset in &presets {
             assert_eq!(preset.version, PRESET_VERSION);
             validate_preset(preset).unwrap();
@@ -593,7 +698,7 @@ mod tests {
             text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
         }
         let presets = builtin_presets();
-        assert_eq!(presets.len(), 10);
+        assert_eq!(presets.len(), 11);
         for preset in &presets {
             validate_preset(preset).unwrap();
             assert!(
@@ -608,6 +713,14 @@ mod tests {
                 preset.id,
                 preset.description
             );
+            if let Some(prompt) = &preset.prompt_template {
+                assert!(
+                    has_chinese(prompt),
+                    "preset {} promptTemplate is not localized: {}",
+                    preset.id,
+                    prompt
+                );
+            }
             for parameter in &preset.parameters {
                 assert!(
                     has_chinese(&parameter.label),
@@ -618,6 +731,100 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn builtin_prompt_and_trim_presets_match_spec() {
+        let presets = builtin_presets();
+        let remove = presets.iter().find(|p| p.id == "remove-time-range").unwrap();
+        assert_eq!(remove.effective_kind(), PresetKind::Prompt);
+        assert_eq!(remove.category, "trim");
+        assert_eq!(remove.name, "删除指定区间（无损去片并拼接）");
+        assert_eq!(
+            remove.description,
+            "删除视频中指定起止时间内的片段，保留其余部分并无损拼接导出。"
+        );
+        assert_eq!(
+            remove.prompt_template.as_deref(),
+            Some("把 {{start}}-{{end}} 的部分删去，其余部分拼接起来，优先不重编码无损导出")
+        );
+        assert!(remove.argv_template.is_empty());
+        let keys: Vec<&str> = remove.parameters.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, vec!["start", "end"]);
+        assert_eq!(remove.parameters[0].default_value, serde_json::json!("00:00:10"));
+        assert_eq!(remove.parameters[1].default_value, serde_json::json!("00:00:20"));
+
+        let keep = presets.iter().find(|p| p.id == "lossless-trim").unwrap();
+        assert_eq!(keep.name, "保留指定区间（无损裁剪）");
+        assert_eq!(keep.effective_kind(), PresetKind::Command);
+        assert_eq!(
+            keep.prompt_template.as_deref(),
+            Some("保留视频 {{start}} 到 {{end}} 之间的片段，优先不重编码无损导出")
+        );
+    }
+
+    #[test]
+    fn renders_prompt_preset_by_interpolating_parameters() {
+        let remove = builtin_presets()
+            .into_iter()
+            .find(|p| p.id == "remove-time-range")
+            .unwrap();
+        let mut params = BTreeMap::new();
+        params.insert("start".to_string(), serde_json::json!("00:01:10"));
+        params.insert("end".to_string(), serde_json::json!("00:02:20"));
+        let prompt = render_preset_prompt(&remove, &params).unwrap();
+        assert_eq!(
+            prompt,
+            "把 00:01:10-00:02:20 的部分删去，其余部分拼接起来，优先不重编码无损导出"
+        );
+        // Defaults are used when params are omitted.
+        let default_prompt = render_preset_prompt(&remove, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            default_prompt,
+            "把 00:00:10-00:00:20 的部分删去，其余部分拼接起来，优先不重编码无损导出"
+        );
+        // Command presets have no prompt and prompt presets cannot render argv.
+        let keep = builtin_presets().into_iter().find(|p| p.id == "lossless-trim").unwrap();
+        assert!(render_preset_prompt(&keep, &BTreeMap::new()).is_err());
+        assert!(render_preset(&remove, &["a.mp4".to_string()], &BTreeMap::new()).is_err());
+    }
+
+    #[test]
+    fn validates_prompt_and_command_preset_kinds_strictly() {
+        let mut prompt_preset = PresetTemplate {
+            version: PRESET_VERSION.to_string(),
+            id: "custom-prompt".to_string(),
+            name: "自定义指令".to_string(),
+            description: "d".to_string(),
+            category: "custom".to_string(),
+            mode: PlanMode::PerFile,
+            output_ext: String::new(),
+            output_suffix: None,
+            argv_template: vec![],
+            parameters: vec![],
+            kind: Some(PresetKind::Prompt),
+            prompt_template: Some("把视频压缩到 {{target}}".to_string()),
+        };
+        assert!(validate_preset(&prompt_preset).is_ok());
+
+        prompt_preset.prompt_template = Some("   ".to_string());
+        let err = validate_preset(&prompt_preset).unwrap_err();
+        assert!(err.contains("promptTemplate"), "{err}");
+
+        // Command preset still requires argvTemplate + outputExt.
+        let mut command_preset = PresetTemplate {
+            kind: Some(PresetKind::Command),
+            prompt_template: None,
+            output_ext: "mp4".to_string(),
+            argv_template: vec!["-i".into(), "{{INPUT_0}}".into(), "{{OUTPUT}}".into()],
+            ..prompt_preset.clone()
+        };
+        assert!(validate_preset(&command_preset).is_ok());
+        command_preset.argv_template.clear();
+        assert!(validate_preset(&command_preset).unwrap_err().contains("argvTemplate"));
+        command_preset.argv_template = vec!["-i".into(), "{{INPUT_0}}".into(), "{{OUTPUT}}".into()];
+        command_preset.output_ext = String::new();
+        assert!(validate_preset(&command_preset).unwrap_err().contains("outputExt"));
     }
 
     #[test]

@@ -159,6 +159,7 @@ export function createTauriApi(): MorfApi {
     plan: {
       generate: (input: PlanGenerateInput) => call(MORF_COMMANDS.planGenerate, { input }),
       repair: (input: PlanRepairInput) => call(MORF_COMMANDS.planRepair, { input }),
+      cancel: () => call(MORF_COMMANDS.planCancel),
     },
     queue: {
       enqueue: (input: QueueEnqueueInput) => call(MORF_COMMANDS.queueEnqueue, { input }),

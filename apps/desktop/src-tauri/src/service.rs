@@ -14,18 +14,21 @@ use morf_core::config_store::ConfigStore;
 use morf_core::env::{
     discover_binaries, download_ffmpeg_binaries, DownloadFfmpegOptions, DownloadProgressCallback,
 };
-use morf_core::guard::{validate_and_resolve_job, validate_job_spec, GuardOptions};
+use morf_core::guard::{
+    scope_plan_job_ids, validate_and_resolve_job, validate_job_spec, validate_plan_jobs,
+    GuardOptions,
+};
 use morf_core::media_scanner::expand_media_paths;
 use morf_core::planner::{create_provider, generate_plan, LlmClient};
 use morf_core::preset_store::{PresetMutation, PresetStore};
-use morf_core::presets::render_preset;
+use morf_core::presets::{render_preset, render_preset_prompt};
 use morf_core::probe::{detect_hardware_capabilities, probe_media};
 use morf_core::runner::queue::{JobQueue, JobQueueOptions, QueuedJobInput};
 use morf_core::schema::{
     AppConfigPatch, BinaryDiscoveryResult, ConflictPolicy, ExecutionPlan, FfmpegDownloadProgress,
-    HardwareCapabilityReport, IpcResult, MediaProbeSummary, OutputDirMode, PresetTemplate,
-    ProviderKind, QueueEvent, QueueEventType, QueueJobRecord, QueueJobState, RepairProposal,
-    RiskLevel, SettingsView,
+    HardwareCapabilityReport, IpcResult, MediaProbeSummary, OutputDirMode, PresetKind,
+    PresetTemplate, ProviderKind, QueueEvent, QueueEventType, QueueJobRecord, QueueJobState,
+    RepairProposal, RiskLevel, SettingsView,
 };
 use morf_core::secret_store::{OsKeyringBackend, SecretStore, KEYRING_SERVICE};
 use tokio_util::sync::CancellationToken;
@@ -82,6 +85,12 @@ pub struct MediaProbeResult {
 pub struct PlanRepairResult {
     pub job_id: String,
     pub proposal: RepairProposal,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanCancelResult {
+    pub canceled: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -396,6 +405,20 @@ struct QueueSettingsKey {
 /* MorfService                                                                */
 /* -------------------------------------------------------------------------- */
 
+/// Result of racing a plan future against its cancellation token.
+enum PlanOutcome<T> {
+    Ok(T),
+    Err(String),
+    Canceled,
+}
+
+/// Active in-flight plan request state. A monotonic token guards against stale
+/// race conditions: canceling call #1 never cancels a newer call #2.
+struct ActivePlanRequest {
+    token: u64,
+    cancel: CancellationToken,
+}
+
 pub struct MorfService {
     config_store: ConfigStore,
     secret_store: SecretStore,
@@ -412,6 +435,10 @@ pub struct MorfService {
     archived_jobs: Mutex<Vec<QueueJobRecord>>,
     job_providers: Mutex<HashMap<String, String>>,
     http: reqwest::Client,
+    /// Monotonic sequence assigned to each plan request.
+    plan_sequence: std::sync::atomic::AtomicU64,
+    /// Currently running `plan_generate` / `plan_repair` request.
+    active_plan: Mutex<Option<ActivePlanRequest>>,
 }
 
 impl MorfService {
@@ -445,6 +472,8 @@ impl MorfService {
             archived_jobs: Mutex::new(Vec::new()),
             job_providers: Mutex::new(HashMap::new()),
             http,
+            plan_sequence: std::sync::atomic::AtomicU64::new(0),
+            active_plan: Mutex::new(None),
         }
     }
 
@@ -708,6 +737,57 @@ impl MorfService {
         Ok(Arc::from(create_provider(provider.kind, provider, api_key)))
     }
 
+    /// Begin an in-flight plan request, returning its monotonic token and
+    /// cancellation token. Replacing any previous (stale) handle.
+    fn begin_plan_request(&self) -> (u64, CancellationToken) {
+        let token = self
+            .plan_sequence
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        let cancel = CancellationToken::new();
+        if let Ok(mut guard) = self.active_plan.lock() {
+            *guard = Some(ActivePlanRequest {
+                token,
+                cancel: cancel.clone(),
+            });
+        }
+        (token, cancel)
+    }
+
+    /// Clear the active handle only if it still belongs to `token` (guards
+    /// against a slower earlier call wiping out a newer call's handle).
+    fn finish_plan_request(&self, token: u64) {
+        if let Ok(mut guard) = self.active_plan.lock() {
+            if guard.as_ref().map(|active| active.token) == Some(token) {
+                *guard = None;
+            }
+        }
+    }
+
+    /// Cancel the currently in-flight plan generate / repair request.
+    pub fn cancel_plan(&self) -> IpcResult<PlanCancelResult> {
+        let canceled = match self.active_plan.lock() {
+            Ok(mut guard) => match guard.as_ref() {
+                Some(active) if !active.cancel.is_cancelled() => {
+                    active.cancel.cancel();
+                    true
+                }
+                _ => false,
+            },
+            Err(_) => false,
+        };
+        IpcResult::ok(PlanCancelResult { canceled })
+    }
+
+    /// Whether a plan request is currently in flight.
+    pub fn plan_in_flight(&self) -> bool {
+        self.active_plan
+            .lock()
+            .ok()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
+    }
+
     pub async fn generate_plan(&self, input: PlanGenerateInput) -> IpcResult<ExecutionPlan> {
         let client = match self.build_client(input.provider_id.as_deref()) {
             Ok(client) => client,
@@ -721,16 +801,32 @@ impl MorfService {
         } else {
             HardwareCapabilityReport::software_only()
         };
-        match generate_plan(
+
+        let (token, cancel) = self.begin_plan_request();
+        let pending = generate_plan(
             client.as_ref(),
             &input.files,
             &effective_hardware,
             &input.user_prompt,
-        )
-        .await
-        {
-            Ok(plan) => IpcResult::ok(plan),
-            Err(message) => IpcResult::err("PLAN_FAILED", message),
+        );
+        let outcome = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => PlanOutcome::Canceled,
+            result = pending => match result {
+                Ok(plan) => PlanOutcome::Ok(plan),
+                Err(message) => PlanOutcome::Err(message),
+            },
+        };
+        let was_canceled = cancel.is_cancelled();
+        self.finish_plan_request(token);
+
+        if was_canceled || matches!(outcome, PlanOutcome::Canceled) {
+            return IpcResult::err("PLAN_CANCELED", "已中止本次方案生成。");
+        }
+        match outcome {
+            PlanOutcome::Ok(plan) => IpcResult::ok(plan),
+            PlanOutcome::Err(message) => IpcResult::err("PLAN_FAILED", message),
+            PlanOutcome::Canceled => IpcResult::err("PLAN_CANCELED", "已中止本次方案生成。"),
         }
     }
 
@@ -771,6 +867,28 @@ impl MorfService {
                 );
             }
         };
+        if preset.effective_kind() == PresetKind::Prompt {
+            let prompt = match render_preset_prompt(&preset, &input.param_values) {
+                Ok(prompt) => prompt,
+                Err(message) => return IpcResult::err("PRESET_RENDER_FAILED", message),
+            };
+            return IpcResult::ok(ExecutionPlan {
+                mode: preset.mode,
+                summary: format!("将自然语言指令预设「{}」填入 AI 指令台：{}", preset.name, prompt),
+                warnings: vec!["该预设为自然语言指令预设，请将其填入指令台后由 AI 生成方案。".to_string()],
+                used_hardware_accel: None,
+                jobs: vec![morf_core::schema::JobSpec::standalone(
+                    format!("{}-prompt", preset.id),
+                    format!("自然语言指令：{}", preset.name),
+                    vec![0],
+                    String::new(),
+                    String::new(),
+                    vec![prompt],
+                    RiskLevel::Safe,
+                    preset.description.clone(),
+                )],
+            });
+        }
         let resolved_inputs: Vec<String> = input
             .input_paths
             .iter()
@@ -971,14 +1089,6 @@ impl MorfService {
     }
 
     pub async fn enqueue(&self, input: QueueEnqueueInput) -> IpcResult<QueueEnqueueResult> {
-        let env = self.detect_environment(false).await;
-        let (ffmpeg_path, ffprobe_path) = match self.require_binaries(&env.binaries) {
-            Ok(paths) => paths,
-            Err(message) => return IpcResult::err("ENQUEUE_FAILED", message),
-        };
-        let key = self.settings_key(&input, &ffmpeg_path, &ffprobe_path);
-        let queue = self.ensure_queue(key.clone());
-
         let resolved_inputs: Vec<String> = input
             .input_paths
             .iter()
@@ -991,15 +1101,53 @@ impl MorfService {
         let Some(first_input) = resolved_inputs.first() else {
             return IpcResult::err("ENQUEUE_FAILED", "At least one input path is required.");
         };
+        // Validate the entire plan (bounds, dependencies, filter+copy) BEFORE
+        // touching binaries or enqueuing anything so structural errors always
+        // report deterministically.
+        let config = self.config_store.get();
+        let plan_guard_options = GuardOptions {
+            conflict_policy: Some(input.conflict_policy.unwrap_or(config.conflict_policy)),
+            allow_network_protocols: false,
+        };
+        if let Err(error) = validate_plan_jobs(&input.plan.jobs, &resolved_inputs, &plan_guard_options) {
+            return IpcResult::err("ENQUEUE_FAILED", format!("[{}] {}", error.code, error.message));
+        }
+
+        let env = self.detect_environment(false).await;
+        let (ffmpeg_path, ffprobe_path) = match self.require_binaries(&env.binaries) {
+            Ok(paths) => paths,
+            Err(message) => return IpcResult::err("ENQUEUE_FAILED", message),
+        };
+        let key = self.settings_key(&input, &ffmpeg_path, &ffprobe_path);
+        let queue = self.ensure_queue(key.clone());
         let output_dir = self.resolve_output_dir(first_input, input.output_dir.as_deref());
         let guard_options = GuardOptions {
             conflict_policy: Some(key.conflict_policy),
             allow_network_protocols: false,
         };
 
-        // Validate the entire plan before enqueuing anything.
+        // Chained plans: scope dependency ids per enqueue batch so repeated
+        // runs don't collide with finished / archived jobs in the queue.
+        let has_chain = input
+            .plan
+            .jobs
+            .iter()
+            .any(|job| !job.depends_on.is_empty() || morf_core::guard::job_uses_upstream_outputs(&job.argv));
+        let jobs_to_enqueue: Vec<morf_core::schema::JobSpec> = if has_chain {
+            let batch = self
+                .plan_sequence
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            // Also consider archived ids when choosing a unique prefix.
+            let prefix = format!("b{batch}-");
+            scope_plan_job_ids(&input.plan.jobs, &prefix)
+        } else {
+            input.plan.jobs.clone()
+        };
+
+        // Check for duplicate ids and collisions with currently queued jobs.
         let mut seen_ids: HashSet<String> = HashSet::new();
-        for job in &input.plan.jobs {
+        for job in &jobs_to_enqueue {
             if !seen_ids.insert(job.id.clone()) {
                 return IpcResult::err(
                     "ENQUEUE_FAILED",
@@ -1012,8 +1160,11 @@ impl MorfService {
                     format!("Job id \"{}\" is already in the queue.", job.id),
                 );
             }
-            if let Err(error) = validate_job_spec(job, &resolved_inputs, &guard_options) {
-                return IpcResult::err("ENQUEUE_FAILED", error.message);
+        }
+        // Re-validate the scoped plan (ids changed, structure unchanged).
+        if has_chain {
+            if let Err(error) = validate_plan_jobs(&jobs_to_enqueue, &resolved_inputs, &guard_options) {
+                return IpcResult::err("ENQUEUE_FAILED", format!("[{}] {}", error.code, error.message));
             }
         }
 
@@ -1021,8 +1172,8 @@ impl MorfService {
             archived.retain(|record| !seen_ids.contains(&record.id));
         }
 
-        let mut job_ids = Vec::with_capacity(input.plan.jobs.len());
-        for job in &input.plan.jobs {
+        let mut job_ids = Vec::with_capacity(jobs_to_enqueue.len());
+        for job in &jobs_to_enqueue {
             let queued = QueuedJobInput {
                 job: job.clone(),
                 input_paths: resolved_inputs.clone(),
@@ -1198,15 +1349,30 @@ impl MorfService {
         };
         let env = self.detect_environment(false).await;
         let hardware = env.hardware.unwrap_or_default();
-        match queue
-            .propose_manual_repair(&input.job_id, client, Some(hardware))
-            .await
-        {
-            Ok(proposal) => IpcResult::ok(PlanRepairResult {
+
+        let (token, cancel) = self.begin_plan_request();
+        let pending = queue.propose_manual_repair(&input.job_id, client, Some(hardware));
+        let outcome = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => PlanOutcome::Canceled,
+            result = pending => match result {
+                Ok(proposal) => PlanOutcome::Ok(proposal),
+                Err(message) => PlanOutcome::Err(message),
+            },
+        };
+        let was_canceled = cancel.is_cancelled();
+        self.finish_plan_request(token);
+
+        if was_canceled || matches!(outcome, PlanOutcome::Canceled) {
+            return IpcResult::err("PLAN_CANCELED", "已中止本次方案生成。");
+        }
+        match outcome {
+            PlanOutcome::Ok(proposal) => IpcResult::ok(PlanRepairResult {
                 job_id: input.job_id,
                 proposal,
             }),
-            Err(message) => IpcResult::err("REPAIR_FAILED", message),
+            PlanOutcome::Err(message) => IpcResult::err("REPAIR_FAILED", message),
+            PlanOutcome::Canceled => IpcResult::err("PLAN_CANCELED", "已中止本次方案生成。"),
         }
     }
 
@@ -1609,8 +1775,34 @@ mod tests {
     fn builtin_preset_ids_are_listed() {
         let service = service();
         let ids = service.presets_builtin_ids().into_result().unwrap().ids;
-        assert_eq!(ids.len(), 10);
+        assert_eq!(ids.len(), 11);
         assert!(ids.contains(&"editing-mp4-h264".to_string()));
+        assert!(ids.contains(&"remove-time-range".to_string()));
+        assert!(ids.contains(&"lossless-trim".to_string()));
+    }
+
+    #[test]
+    fn prompt_preset_render_returns_instruction_plan_in_chinese() {
+        let service = service();
+        let mut params = BTreeMap::new();
+        params.insert("start".to_string(), serde_json::json!("00:01:10"));
+        params.insert("end".to_string(), serde_json::json!("00:01:20"));
+        let plan = service
+            .render_preset_plan(PresetRenderInput {
+                preset_id: "remove-time-range".to_string(),
+                input_paths: vec!["C:\\media\\clip.mp4".to_string()],
+                output_dir: None,
+                param_values: params,
+                conflict_policy: None,
+            })
+            .into_result()
+            .unwrap();
+        assert_eq!(plan.jobs.len(), 1);
+        assert!(plan.jobs[0]
+            .argv
+            .iter()
+            .any(|arg| arg == "把 00:01:10-00:01:20 的部分删去，其余部分拼接起来，优先不重编码无损导出"));
+        assert!(plan.summary.contains("自然语言指令预设"));
     }
 
     #[test]
@@ -1639,5 +1831,237 @@ mod tests {
             service.config_store().get().ffmpeg_path,
             "C:\\definitely\\missing\\ffmpeg.exe"
         );
+    }
+
+    #[tokio::test]
+    async fn plan_cancel_aborts_pending_plan_call_and_returns_plan_canceled() {
+        // A provider pointing at a silent local TCP listener stalls the HTTP
+        // request until it is canceled, making the abort deterministic.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hold_open = std::thread::spawn(move || {
+            if let Ok((socket, _)) = listener.accept() {
+                // Hold the connection open without responding (simulates a slow LLM).
+                std::thread::sleep(Duration::from_secs(20));
+                drop(socket);
+            }
+        });
+
+        let service = service();
+        // Pre-seed the environment cache so detect_environment() returns
+        // immediately without probing hardware encoders (which would make the
+        // test slow and timing-dependent).
+        if let Ok(mut cache) = service.env_cache.lock() {
+            *cache = Some(RuntimeEnvironment {
+                binaries: BinaryDiscoveryResult::default(),
+                hardware: Some(HardwareCapabilityReport::software_only()),
+            });
+        }
+        service
+            .settings_update(AppConfigPatch {
+                providers: Some(vec![morf_core::schema::ProviderConfig {
+                    id: "slow".to_string(),
+                    name: "Slow endpoint".to_string(),
+                    kind: ProviderKind::OpenaiCompatible,
+                    base_url: format!("http://127.0.0.1:{port}/v1"),
+                    model: "test-model".to_string(),
+                    temperature: Some(0.0),
+                    timeout_ms: Some(30_000),
+                }]),
+                active_provider_id: Some("slow".to_string()),
+                ..Default::default()
+            })
+            .into_result()
+            .unwrap();
+
+        let files = vec![MediaProbeSummary {
+            path: "C:\\media\\clip.mp4".into(),
+            file_name: "clip.mp4".into(),
+            ext: "mp4".into(),
+            size_bytes: 1024,
+            format_name: "mp4".into(),
+            duration_sec: Some(10.0),
+            bit_rate: Some(800_000),
+            video_streams: vec![],
+            audio_streams: vec![],
+            subtitle_streams: vec![],
+        }];
+        let input = PlanGenerateInput {
+            files,
+            user_prompt: "无损裁剪".to_string(),
+            provider_id: Some("slow".to_string()),
+            use_hardware_accel: Some(false),
+        };
+
+        let service_ref = &service;
+        let started = std::time::Instant::now();
+        let plan_future = service_ref.generate_plan(input);
+        let cancel_future = async {
+            // Wait until the plan call is genuinely in flight.
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while !service_ref.plan_in_flight() {
+                if std::time::Instant::now() > deadline {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // Give the HTTP request a moment to be issued.
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            let cancel_result = service_ref.cancel_plan().into_result().unwrap();
+            assert!(cancel_result.canceled, "plan_cancel must report canceled=true");
+        };
+
+        let (plan_result, ()) = tokio::join!(plan_future, cancel_future);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "cancellation must return promptly, took {elapsed:?}"
+        );
+        let error = plan_result.into_result().unwrap_err();
+        assert_eq!(error.code, "PLAN_CANCELED");
+        assert_eq!(error.message, "已中止本次方案生成。");
+        assert!(!service.plan_in_flight(), "active handle must be cleared after cancel");
+
+        // Canceling again reports canceled=false.
+        assert!(!service.cancel_plan().into_result().unwrap().canceled);
+
+        // A subsequent plan call is NOT canceled by the earlier cancel token.
+        service
+            .settings_update(AppConfigPatch {
+                providers: Some(vec![morf_core::schema::ProviderConfig {
+                    id: "slow".to_string(),
+                    name: "Closed port".to_string(),
+                    kind: ProviderKind::OpenaiCompatible,
+                    base_url: "http://127.0.0.1:9/v1".to_string(),
+                    model: "test-model".to_string(),
+                    temperature: Some(0.2),
+                    timeout_ms: Some(500),
+                }]),
+                ..Default::default()
+            })
+            .into_result()
+            .unwrap();
+        let next = service
+            .generate_plan(PlanGenerateInput {
+                files: vec![],
+                user_prompt: "x".to_string(),
+                provider_id: Some("slow".to_string()),
+                use_hardware_accel: Some(false),
+            })
+            .await
+            .into_result()
+            .unwrap_err();
+        assert_eq!(
+            next.code, "PLAN_FAILED",
+            "stale cancel must not affect call #2: {next:?}"
+        );
+
+        drop(hold_open);
+    }
+
+    #[tokio::test]
+    async fn enqueue_rejects_out_of_bounds_and_unknown_dependency_plans() {
+        let service = service();
+        let plan = |jobs: Vec<morf_core::schema::JobSpec>| ExecutionPlan {
+            mode: morf_core::schema::PlanMode::MergeAll,
+            summary: "测试".into(),
+            warnings: vec![],
+            used_hardware_accel: None,
+            jobs,
+        };
+        let input_paths = vec!["C:\\media\\DSOD-041.mp4".to_string()];
+
+        // The exact reported failure: input index 1 with only 1 file loaded.
+        let bad_oob = plan(vec![morf_core::schema::JobSpec::standalone(
+            "trim2",
+            "截取第二段",
+            vec![1],
+            "part2.mp4",
+            "mp4",
+            vec!["-ss", "01:23:39", "-i", "{{INPUT_1}}", "-c", "copy", "{{OUTPUT}}"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            RiskLevel::Safe,
+            "",
+        )]);
+        let err = service
+            .enqueue(QueueEnqueueInput {
+                plan: bad_oob,
+                input_paths: input_paths.clone(),
+                output_dir: None,
+                conflict_policy: None,
+                auto_repair: None,
+                provider_id: None,
+            })
+            .await
+            .into_result()
+            .unwrap_err();
+        assert_eq!(err.code, "ENQUEUE_FAILED");
+        assert!(err.message.contains("INPUT_INDEX_OUT_OF_BOUNDS"), "{}", err.message);
+        assert!(err.message.contains("out of bounds for 1 provided file"), "{}", err.message);
+
+        // Concat with unknown upstream job id.
+        let bad_dep = plan(vec![morf_core::schema::JobSpec {
+            id: "concat".into(),
+            title: "拼接".into(),
+            input_indices: vec![],
+            output_file_name: "edited.mp4".into(),
+            output_ext: "mp4".into(),
+            argv: vec![
+                "-f", "concat", "-safe", "0", "-i", "{{CONCAT_LIST:ghost}}", "-c", "copy", "{{OUTPUT}}",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            risk_level: RiskLevel::Safe,
+            explanation: String::new(),
+            depends_on: vec!["ghost".into()],
+            intermediate: false,
+        }]);
+        let err = service
+            .enqueue(QueueEnqueueInput {
+                plan: bad_dep,
+                input_paths: input_paths.clone(),
+                output_dir: None,
+                conflict_policy: None,
+                auto_repair: None,
+                provider_id: None,
+            })
+            .await
+            .into_result()
+            .unwrap_err();
+        assert!(err.message.contains("UNKNOWN_DEPENDENCY"), "{}", err.message);
+
+        // filter_complex + -c copy rejection.
+        let bad_filter = plan(vec![morf_core::schema::JobSpec::standalone(
+            "j1",
+            "拼接",
+            vec![0],
+            "out.mp4",
+            "mp4",
+            vec![
+                "-i", "{{INPUT_0}}", "-filter_complex", "[0:v]concat=n=1:v=1[v]", "-map", "[v]",
+                "-c", "copy", "{{OUTPUT}}",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            RiskLevel::Safe,
+            "",
+        )]);
+        let err = service
+            .enqueue(QueueEnqueueInput {
+                plan: bad_filter,
+                input_paths: input_paths.clone(),
+                output_dir: None,
+                conflict_policy: None,
+                auto_repair: None,
+                provider_id: None,
+            })
+            .await
+            .into_result()
+            .unwrap_err();
+        assert!(err.message.contains("FILTER_WITH_STREAM_COPY"), "{}", err.message);
     }
 }

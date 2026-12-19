@@ -121,7 +121,9 @@ export function TaskQueue(): React.JSX.Element {
 
   const hasJobs = jobs.length > 0;
   const hasFinished = jobs.some((job) => !['queued', 'running', 'verifying', 'repairing'].includes(job.state));
-  const hasActive = jobs.some((job) => ['queued', 'running', 'verifying', 'repairing'].includes(job.state));
+  const activeJobs = jobs.filter((job) => ['queued', 'running', 'verifying', 'repairing'].includes(job.state));
+  const hasActive = activeJobs.length > 0;
+  const abortLabel = activeJobs.length <= 1 ? '中止' : '全部中止';
 
   const locateFile = (target: string): void => {
     void window.morf?.shell.showInFolder({ path: target });
@@ -170,6 +172,18 @@ export function TaskQueue(): React.JSX.Element {
               <span>暂停</span>
             </button>
           )}
+          {hasActive ? (
+            <button
+              type="button"
+              onClick={() => void cancelJob()}
+              className="flex items-center gap-1.5 rounded-md border border-[var(--morf-danger)]/50 bg-[var(--morf-danger)] px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition-all hover:opacity-90"
+              title="安全中止所有进行中的任务（先发送 q 优雅退出，超时后强制结束进程树）"
+              data-testid="queue-abort-all"
+            >
+              <Ban size={12} aria-hidden />
+              <span>{abortLabel}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => void cancelJob()}
@@ -360,15 +374,15 @@ export function TaskQueue(): React.JSX.Element {
                     {canCancel ? (
                       <button
                         type="button"
-                        className="flex items-center gap-1 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 text-[11px] text-[var(--morf-text-muted)] transition-colors hover:border-[var(--morf-danger)]/40 hover:bg-[var(--morf-danger)]/10 hover:text-[var(--morf-danger)]"
-                        title="安全中止此任务"
+                        className="flex items-center gap-1 rounded-md border border-[var(--morf-danger)]/40 bg-[var(--morf-danger)]/10 px-2 py-1 text-[11px] font-medium text-[var(--morf-danger)] transition-colors hover:bg-[var(--morf-danger)] hover:text-white"
+                        title="安全中止此任务（先发送 q 优雅退出，超时后强制结束进程树）"
                         onClick={(event) => {
                           event.stopPropagation();
                           void cancelJob(job.id);
                         }}
                       >
                         <Ban size={11.5} aria-hidden />
-                        <span>取消</span>
+                        <span>中止</span>
                       </button>
                     ) : null}
                   </div>

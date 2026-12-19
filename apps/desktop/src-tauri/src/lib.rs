@@ -47,6 +47,7 @@ pub fn run() {
             commands::media_probe,
             commands::plan_generate,
             commands::plan_repair,
+            commands::plan_cancel,
             commands::queue_enqueue,
             commands::queue_cancel,
             commands::queue_retry,
