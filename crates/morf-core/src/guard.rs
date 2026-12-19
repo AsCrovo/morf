@@ -766,6 +766,32 @@ pub fn validate_plan_jobs(
         // Every upstream reference must target a job declared earlier in the
         // plan (cycles and forward references are rejected).
         let earlier: HashSet<&str> = jobs[..position].iter().map(|entry| entry.id.as_str()).collect();
+        for dep in &job.depends_on {
+            if dep == &job.id {
+                return Err(GuardError::new(
+                    "DEPENDENCY_CYCLE",
+                    format!(
+                        "jobs.{position}.dependsOn references itself (\"{}\"); dependency cycles are not allowed.",
+                        job.id
+                    ),
+                ));
+            }
+            if !declared_by_pos.contains_key(dep) {
+                return Err(GuardError::new(
+                    "UNKNOWN_DEPENDENCY",
+                    format!("jobs.{position}.dependsOn references unknown job id \"{dep}\"."),
+                ));
+            }
+            if !earlier.contains(dep.as_str()) {
+                return Err(GuardError::new(
+                    "DEPENDENCY_CYCLE",
+                    format!(
+                        "jobs.{position} (\"{}\") depends on \"{dep}\" which is declared later in the plan; dependency cycles or forward references are not allowed.",
+                        job.id
+                    ),
+                ));
+            }
+        }
         let mut upstream_refs: Vec<String> = Vec::new();
         for token in job.argv.iter().flat_map(|arg| template_tokens_in(arg)) {
             match classify_placeholder(token) {
@@ -794,32 +820,6 @@ pub fn validate_plan_jobs(
                     "DEPENDENCY_CYCLE",
                     format!(
                         "jobs.{position} (\"{}\") references upstream job \"{id}\" before it is declared; upstream jobs must appear earlier in the plan.",
-                        job.id
-                    ),
-                ));
-            }
-        }
-        for dep in &job.depends_on {
-            if dep == &job.id {
-                return Err(GuardError::new(
-                    "DEPENDENCY_CYCLE",
-                    format!(
-                        "jobs.{position}.dependsOn references itself (\"{}\"); dependency cycles are not allowed.",
-                        job.id
-                    ),
-                ));
-            }
-            if !declared_by_pos.contains_key(dep) {
-                return Err(GuardError::new(
-                    "UNKNOWN_DEPENDENCY",
-                    format!("jobs.{position}.dependsOn references unknown job id \"{dep}\"."),
-                ));
-            }
-            if !earlier.contains(dep.as_str()) {
-                return Err(GuardError::new(
-                    "DEPENDENCY_CYCLE",
-                    format!(
-                        "jobs.{position} (\"{}\") depends on \"{dep}\" which is declared later in the plan; dependency cycles or forward references are not allowed.",
                         job.id
                     ),
                 ));

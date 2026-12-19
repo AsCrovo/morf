@@ -767,7 +767,7 @@ impl MorfService {
     /// Cancel the currently in-flight plan generate / repair request.
     pub fn cancel_plan(&self) -> IpcResult<PlanCancelResult> {
         let canceled = match self.active_plan.lock() {
-            Ok(mut guard) => match guard.as_ref() {
+            Ok(guard) => match guard.as_ref() {
                 Some(active) if !active.cancel.is_cancelled() => {
                     active.cancel.cancel();
                     true
