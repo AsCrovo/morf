@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  CornerDownRight,
   Cpu,
   LoaderCircle,
   Pencil,
@@ -84,7 +85,15 @@ function JobRow({
   };
 
   return (
-    <li className="rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-2.5 text-xs transition-colors">
+    <li
+      className={`rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+        isIntermediate
+          ? 'border-dashed border-[var(--morf-warning)]/40 bg-[var(--morf-surface-recessed)]/85'
+          : isChained
+            ? 'border-[var(--morf-accent)]/40 bg-[var(--morf-surface-recessed)]'
+            : 'border-[var(--morf-border)] bg-[var(--morf-surface-recessed)]'
+      }`}
+    >
       <div className="flex items-start gap-2">
         <span className="tabular-nums mt-0.5 shrink-0 rounded bg-[var(--morf-surface-raised)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">
           #{index}
@@ -95,38 +104,52 @@ function JobRow({
             <span className="truncate font-medium text-[var(--morf-text)]" title={job.title}>
               {job.title}
             </span>
-            <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>{riskLabel}</span>
+            <span className={`rounded px-1.5 py-0.2 text-[10px] font-medium ${tone}`}>{riskLabel}</span>
             {isIntermediate ? (
               <span
-                className="rounded border border-[var(--morf-warning)]/40 bg-[var(--morf-warning)]/12 px-1.5 py-0.5 text-[10px] font-medium text-[var(--morf-warning)]"
+                className="rounded border border-[var(--morf-warning)]/45 bg-[var(--morf-warning)]/14 px-1.5 py-0.2 text-[10px] font-semibold text-[var(--morf-warning)]"
                 title="临时片段：合并完成后会自动清理，避免占用磁盘空间"
               >
                 临时片段
               </span>
             ) : null}
-            <span className="rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">
+            <span className="rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--morf-text-muted)]">
               .{job.outputExt}
             </span>
           </div>
 
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--morf-text-secondary)]">
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-[var(--morf-text-secondary)]">
             {isChained ? (
-              <span className="flex items-center gap-1 rounded bg-[var(--morf-accent-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--morf-accent)]" title={inputTitle}>
+              <span
+                className="inline-flex items-center gap-1 rounded border border-[var(--morf-accent)]/30 bg-[var(--morf-accent-soft)] px-1.5 py-0.5 font-sans text-[10.5px] font-medium text-[var(--morf-accent)]"
+                title={inputTitle}
+              >
+                <CornerDownRight size={10.5} aria-hidden />
                 前置任务产物（{job.dependsOn?.length ?? 0} 项）
               </span>
             ) : (
-              <span className="max-w-[210px] truncate" title={inputTitle}>
+              <span className="max-w-[240px] truncate" title={inputTitle}>
                 {inputSummary}
               </span>
             )}
             <span className="text-[var(--morf-text-muted)]">→</span>
-            <span className="truncate text-[var(--morf-accent)]" title={job.outputFileName}>
+            <span
+              className={`truncate ${
+                isIntermediate ? 'text-[var(--morf-text-secondary)]' : 'font-semibold text-[var(--morf-accent)]'
+              }`}
+              title={job.outputFileName}
+            >
               {job.outputFileName}
             </span>
           </div>
 
           {job.explanation ? (
-            <p className="mt-1 text-[11px] leading-relaxed text-[var(--morf-text-muted)]">{job.explanation}</p>
+            <p
+              className="mt-0.5 line-clamp-1 text-[10.5px] leading-snug text-[var(--morf-text-muted)]"
+              title={job.explanation}
+            >
+              {job.explanation}
+            </p>
           ) : null}
         </div>
 
@@ -268,7 +291,7 @@ export function PlanReviewCard(): React.JSX.Element | null {
 
   return (
     <section
-      className="morf-card flex min-h-0 max-h-[38%] shrink-0 flex-col overflow-hidden rounded-xl"
+      className="morf-card flex min-h-0 max-h-[46%] shrink-0 flex-col overflow-hidden rounded-xl"
       data-testid="plan-review"
     >
       {/* Header */}
@@ -299,8 +322,10 @@ export function PlanReviewCard(): React.JSX.Element | null {
       </div>
 
       {/* Body */}
-      <div className="morf-scroll min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
-        <p className="text-xs leading-relaxed text-[var(--morf-text-secondary)]">{plan.summary}</p>
+      <div className="morf-scroll min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
+        <p className="line-clamp-1 text-[11.5px] leading-snug text-[var(--morf-text-secondary)]" title={plan.summary}>
+          {plan.summary}
+        </p>
 
         {plan.warnings.length > 0 ? (
           <div className="flex items-start gap-2 rounded-lg border border-[var(--morf-warning)]/35 bg-[var(--morf-warning)]/10 px-2.5 py-2 text-[11px] text-[var(--morf-warning)]">
@@ -313,7 +338,7 @@ export function PlanReviewCard(): React.JSX.Element | null {
           </div>
         ) : null}
 
-        <ul className="space-y-2">
+        <ul className="space-y-1">
           {plan.jobs.map((job, index) => (
             <JobRow key={job.id} job={job} index={index} files={files} />
           ))}

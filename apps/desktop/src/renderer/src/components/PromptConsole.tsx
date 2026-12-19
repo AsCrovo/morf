@@ -1,4 +1,4 @@
-import { Cpu, LoaderCircle, Scissors, Send, Sparkles, Square } from 'lucide-react';
+import { Cpu, Scissors, Send, Sparkles, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { PresetTemplate } from '../../../shared/channels';
@@ -102,7 +102,7 @@ export function PromptConsole(): React.JSX.Element {
 
   return (
     <section
-      className="morf-card flex shrink-0 flex-col gap-2 rounded-xl p-2.5 lg:p-3"
+      className="morf-card flex shrink-0 flex-col gap-1.5 rounded-xl p-2.5"
       data-testid="prompt-console"
     >
       {/* Header row */}
@@ -197,7 +197,7 @@ export function PromptConsole(): React.JSX.Element {
             }}
             rows={2}
             placeholder="例如：把左侧 4K HDR 素材转为剪辑兼容的 1080p H.264 MP4，保留立体声 AAC 音轨…"
-            className="morf-scroll min-h-[54px] w-full resize-none rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-3 py-1.5 pr-20 text-[13px] leading-relaxed text-[var(--morf-text)] transition-colors outline-none placeholder:text-[var(--morf-text-muted)] focus:border-[var(--morf-accent)]"
+            className="morf-scroll min-h-[48px] w-full resize-none rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-3 py-1.5 pr-20 text-[13px] leading-relaxed text-[var(--morf-text)] transition-colors outline-none placeholder:text-[var(--morf-text-muted)] focus:border-[var(--morf-accent)]"
             aria-label="处理指令"
           />
           <span className="pointer-events-none absolute right-2.5 bottom-2 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">
@@ -209,11 +209,11 @@ export function PromptConsole(): React.JSX.Element {
           <button
             type="button"
             onClick={() => void cancelPlanGeneration()}
-            className="flex min-w-[104px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--morf-danger)] px-4 text-xs font-semibold text-white transition-all hover:opacity-90"
+            className="flex w-[116px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--morf-danger-solid)] px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--morf-danger-solid-hover)]"
             title="中止本次方案生成（保留已输入的指令）"
             data-testid="prompt-cancel-plan"
           >
-            <Square size={12} fill="currentColor" aria-hidden />
+            <Square size={11.5} fill="currentColor" aria-hidden />
             <span>中止生成</span>
           </button>
         ) : (
@@ -221,11 +221,11 @@ export function PromptConsole(): React.JSX.Element {
             type="button"
             onClick={() => void generatePlan()}
             disabled={!canSubmit}
-            className="flex min-w-[104px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-4 text-xs font-semibold text-[var(--morf-accent-contrast)] transition-all hover:bg-[var(--morf-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+            className="flex w-[116px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-[var(--morf-accent)] px-3 text-xs font-semibold text-[var(--morf-accent-contrast)] shadow-xs transition-colors hover:bg-[var(--morf-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
             title="生成 FFmpeg 执行方案 (Ctrl+Enter)"
             data-testid="prompt-generate-plan"
           >
-            <Send size={13.5} aria-hidden />
+            <Send size={13} aria-hidden />
             <span>{executionMode === 'auto' ? '规划并执行' : '生成方案'}</span>
           </button>
         )}
@@ -311,6 +311,7 @@ export function PromptConsole(): React.JSX.Element {
           initialMode="remove"
           durationSec={durationSec}
           onFilled={() => setRangeOpen(false)}
+          onClose={() => setRangeOpen(false)}
         />
       ) : null}
 

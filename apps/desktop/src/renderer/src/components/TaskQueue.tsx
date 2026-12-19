@@ -131,7 +131,7 @@ export function TaskQueue(): React.JSX.Element {
 
   return (
     <section
-      className="morf-card flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl"
+      className="morf-card flex min-h-[168px] flex-1 flex-col overflow-hidden rounded-xl"
       data-testid="task-queue"
     >
       {/* Header */}
@@ -176,24 +176,24 @@ export function TaskQueue(): React.JSX.Element {
             <button
               type="button"
               onClick={() => void cancelJob()}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--morf-danger)]/50 bg-[var(--morf-danger)] px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition-all hover:opacity-90"
+              className="flex items-center gap-1.5 rounded-md bg-[var(--morf-danger-solid)] px-2.5 py-1 text-[11px] font-semibold text-white shadow-xs transition-colors hover:bg-[var(--morf-danger-solid-hover)]"
               title="安全中止所有进行中的任务（先发送 q 优雅退出，超时后强制结束进程树）"
               data-testid="queue-abort-all"
             >
               <Ban size={12} aria-hidden />
               <span>{abortLabel}</span>
             </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => void cancelJob()}
-            disabled={!hasActive}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)] disabled:opacity-35"
-            title="取消全部进行中的任务"
-          >
-            <Ban size={12} aria-hidden />
-            <span>全部取消</span>
-          </button>
+          ) : (
+            <button
+              type="button"
+              disabled
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--morf-text-muted)] opacity-35"
+              title="当前没有运行中或排队中的任务"
+            >
+              <Ban size={12} aria-hidden />
+              <span>全部中止</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void clearFinishedJobs()}
@@ -230,7 +230,7 @@ export function TaskQueue(): React.JSX.Element {
             return (
               <li
                 key={job.id}
-                className={`cursor-pointer border-l-2 px-3 py-2.5 text-xs transition-colors ${
+                className={`cursor-pointer border-l-2 px-3 py-2 text-xs transition-colors ${
                   selected
                     ? 'border-l-[var(--morf-accent)] bg-[var(--morf-accent-soft)]/35'
                     : 'border-l-transparent hover:bg-[var(--morf-surface-hover)]/60'
@@ -374,7 +374,7 @@ export function TaskQueue(): React.JSX.Element {
                     {canCancel ? (
                       <button
                         type="button"
-                        className="flex items-center gap-1 rounded-md border border-[var(--morf-danger)]/40 bg-[var(--morf-danger)]/10 px-2 py-1 text-[11px] font-medium text-[var(--morf-danger)] transition-colors hover:bg-[var(--morf-danger)] hover:text-white"
+                        className="flex items-center gap-1 rounded-md border border-[var(--morf-danger)]/55 bg-[var(--morf-danger)]/14 px-2 py-1 text-[11px] font-semibold text-[var(--morf-danger)] transition-colors hover:border-[var(--morf-danger-solid)] hover:bg-[var(--morf-danger-solid)] hover:text-white"
                         title="安全中止此任务（先发送 q 优雅退出，超时后强制结束进程树）"
                         onClick={(event) => {
                           event.stopPropagation();

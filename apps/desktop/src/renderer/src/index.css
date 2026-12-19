@@ -29,6 +29,8 @@
   --morf-success: #31c48d;
   --morf-warning: #e5a336;
   --morf-danger: #f05d67;
+  --morf-danger-solid: #dc3845;
+  --morf-danger-solid-hover: #e94a57;
 
   --morf-scrim: rgba(4, 6, 11, 0.62);
   --morf-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.28);
@@ -60,6 +62,8 @@
   --morf-success: #16804b;
   --morf-warning: #b45309;
   --morf-danger: #cc2f3b;
+  --morf-danger-solid: #cc2f3b;
+  --morf-danger-solid-hover: #b32430;
 
   --morf-scrim: rgba(15, 23, 42, 0.26);
   --morf-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.03);
@@ -102,6 +106,18 @@ pre,
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Hide native browser spin buttons on compact numeric inputs (e.g. H:M:S fields) */
+.morf-no-spinner::-webkit-inner-spin-button,
+.morf-no-spinner::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.morf-no-spinner {
+  -moz-appearance: textfield;
+  appearance: textfield;
 }
 
 .morf-card {

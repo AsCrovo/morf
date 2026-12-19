@@ -403,273 +403,284 @@ export function PresetsDrawer(): React.JSX.Element | null {
 
         {isEditorOpen && draft ? (
           /* ---------------------------- Editor view --------------------------- */
-          <div className="morf-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 text-xs" data-testid="preset-editor">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold text-[var(--morf-text)]">
-                {editorMode === 'edit' ? '编辑自定义预设' : '新建自定义预设'}
-              </h3>
-              <span className="font-mono text-[10px] text-[var(--morf-text-muted)]">morf-preset-v1</span>
-            </div>
-
-            {/* Kind segmented toggle */}
-            <div className="space-y-1">
-              <span className="text-[11px] text-[var(--morf-text-secondary)]">预设类型</span>
-              <div
-                className="grid grid-cols-2 gap-0.5 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-0.5"
-                role="group"
-                aria-label="预设类型"
-              >
-                <button
-                  type="button"
-                  onClick={() => updateDraft({ kind: 'prompt' })}
-                  aria-pressed={draft.kind === 'prompt'}
-                  className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-[11px] font-medium transition-colors ${
-                    draft.kind === 'prompt'
-                      ? 'bg-[var(--morf-accent)] text-[var(--morf-accent-contrast)]'
-                      : 'text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
-                  }`}
-                >
-                  <FileText size={12} aria-hidden />
-                  自然语言指令预设
-                </button>
-                <button
-                  type="button"
-                  onClick={() => updateDraft({ kind: 'command' })}
-                  aria-pressed={draft.kind === 'command'}
-                  className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-[11px] font-medium transition-colors ${
-                    draft.kind === 'command'
-                      ? 'bg-[var(--morf-accent)] text-[var(--morf-accent-contrast)]'
-                      : 'text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
-                  }`}
-                >
-                  <Play size={11} aria-hidden />
-                  FFmpeg 命令模板预设
-                </button>
-              </div>
-            </div>
-
-            {/* Common fields */}
-            <label className="block space-y-1">
-              <span className="text-[11px] text-[var(--morf-text-secondary)]">预设名称</span>
-              <input
-                type="text"
-                value={draft.name}
-                onChange={(event) => updateDraft({ name: event.target.value })}
-                placeholder="例如：删除片头片尾并压缩"
-                className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 text-xs text-[var(--morf-text)] outline-none focus:border-[var(--morf-accent)]"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <span className="text-[11px] text-[var(--morf-text-secondary)]">分类</span>
-                <select
-                  value={draft.category}
-                  onChange={(event) => updateDraft({ category: event.target.value })}
-                  className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 text-xs text-[var(--morf-text)]"
-                >
-                  {EDITOR_CATEGORIES.map((category) => (
-                    <option key={category} value={category}>
-                      {PRESET_CATEGORY_LABEL[category] ?? category}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block space-y-1">
-                <span className="text-[11px] text-[var(--morf-text-secondary)]">执行模式</span>
-                <select
-                  value={draft.mode}
-                  onChange={(event) => updateDraft({ mode: event.target.value as PlanMode })}
-                  className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 text-xs text-[var(--morf-text)]"
-                >
-                  <option value="per_file">逐文件处理</option>
-                  <option value="merge_all">合并输出</option>
-                </select>
-              </label>
-            </div>
-
-            <label className="block space-y-1">
-              <span className="text-[11px] text-[var(--morf-text-secondary)]">说明描述</span>
-              <textarea
-                value={draft.description}
-                onChange={(event) => updateDraft({ description: event.target.value })}
-                rows={2}
-                placeholder="说明该预设的用途与注意事项…"
-                className="morf-scroll w-full resize-y rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 text-xs text-[var(--morf-text)] outline-none focus:border-[var(--morf-accent)]"
-              />
-            </label>
-
-            {draft.kind === 'prompt' ? (
-              <label className="block space-y-1">
-                <span className="text-[11px] text-[var(--morf-text-secondary)]">
-                  指令模板（可使用 {'{{参数名}}'} 占位符）
+          <div className="flex min-h-0 flex-1 flex-col" data-testid="preset-editor">
+            <div className="morf-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-[var(--morf-text)]">
+                  {editorMode === 'edit' ? '编辑自定义预设' : '新建自定义预设'}
+                </h3>
+                <span className="rounded border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--morf-text-muted)]">
+                  morf-preset-v1
                 </span>
-                <textarea
-                  value={draft.promptTemplate}
-                  onChange={(event) => updateDraft({ promptTemplate: event.target.value })}
-                  rows={4}
-                  placeholder="例如：把视频压缩到 {{target}} 以内，尽量保持画质"
-                  className="morf-scroll w-full resize-y rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-2 font-mono text-[11px] text-[var(--morf-text)] outline-none focus:border-[var(--morf-accent)]"
-                />
-                <p className="text-[10.5px] text-[var(--morf-text-muted)]">
-                  自然语言指令预设会作为快捷指令填入 AI 指令台，由模型生成完整方案。
-                </p>
-              </label>
-            ) : (
-              <>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--morf-text-secondary)]">输出后缀</span>
-                    <input
-                      type="text"
-                      value={draft.outputSuffix}
-                      onChange={(event) => updateDraft({ outputSuffix: event.target.value })}
-                      placeholder="_custom"
-                      className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2 py-1.5 font-mono text-xs text-[var(--morf-text)] outline-none focus:border-[var(--morf-accent)]"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--morf-text-secondary)]">输出扩展名</span>
-                    <input
-                      type="text"
-                      value={draft.outputExt}
-                      onChange={(event) => updateDraft({ outputExt: event.target.value.replace(/^\./, '') })}
-                      placeholder="mp4"
-                      className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2 py-1.5 font-mono text-xs text-[var(--morf-text)] outline-none focus:border-[var(--morf-accent)]"
-                    />
-                  </label>
-                  <div className="block space-y-1">
-                    <span className="text-[11px] text-[var(--morf-text-secondary)]">占位符</span>
-                    <p className="rounded-md border border-dashed border-[var(--morf-border)] px-2 py-1.5 font-mono text-[10px] leading-tight text-[var(--morf-text-muted)]">
-                      {'{{INPUT_0}}'} {'{{OUTPUT}}'}
-                    </p>
-                  </div>
-                </div>
+              </div>
 
+              {/* Kind segmented toggle */}
+              <div className="space-y-1">
+                <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">预设类型</span>
+                <div
+                  className="grid grid-cols-2 gap-0.5 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-0.5"
+                  role="group"
+                  aria-label="预设类型"
+                >
+                  <button
+                    type="button"
+                    onClick={() => updateDraft({ kind: 'prompt' })}
+                    aria-pressed={draft.kind === 'prompt'}
+                    className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                      draft.kind === 'prompt'
+                        ? 'bg-[var(--morf-accent)] text-[var(--morf-accent-contrast)] shadow-xs'
+                        : 'text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
+                    }`}
+                  >
+                    <FileText size={12} aria-hidden />
+                    自然语言指令预设
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateDraft({ kind: 'command' })}
+                    aria-pressed={draft.kind === 'command'}
+                    className={`flex items-center justify-center gap-1.5 rounded px-2 py-1.5 text-[11px] font-medium transition-colors ${
+                      draft.kind === 'command'
+                        ? 'bg-[var(--morf-accent)] text-[var(--morf-accent-contrast)] shadow-xs'
+                        : 'text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
+                    }`}
+                  >
+                    <Play size={11} aria-hidden />
+                    FFmpeg 命令模板预设
+                  </button>
+                </div>
+              </div>
+
+              {/* Common fields */}
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">预设名称</span>
+                <input
+                  type="text"
+                  value={draft.name}
+                  onChange={(event) => updateDraft({ name: event.target.value })}
+                  placeholder="例如：删除片头片尾并压缩"
+                  className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 text-xs text-[var(--morf-text)] transition-colors focus:border-[var(--morf-accent)]"
+                />
+              </label>
+
+              <div className="grid grid-cols-2 gap-2.5">
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--morf-text-secondary)]">
-                    FFmpeg 参数模板（不含 ffmpeg 可执行文件名）
+                  <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">分类</span>
+                  <select
+                    value={draft.category}
+                    onChange={(event) => updateDraft({ category: event.target.value })}
+                    className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 text-xs text-[var(--morf-text)]"
+                  >
+                    {EDITOR_CATEGORIES.map((category) => (
+                      <option key={category} value={category}>
+                        {PRESET_CATEGORY_LABEL[category] ?? category}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">执行模式</span>
+                  <select
+                    value={draft.mode}
+                    onChange={(event) => updateDraft({ mode: event.target.value as PlanMode })}
+                    className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 text-xs text-[var(--morf-text)]"
+                  >
+                    <option value="per_file">逐文件处理</option>
+                    <option value="merge_all">合并输出</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">说明描述</span>
+                <textarea
+                  value={draft.description}
+                  onChange={(event) => updateDraft({ description: event.target.value })}
+                  rows={2}
+                  placeholder="说明该预设的用途与注意事项…"
+                  className="morf-scroll w-full resize-y rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 text-xs text-[var(--morf-text)] transition-colors focus:border-[var(--morf-accent)]"
+                />
+              </label>
+
+              {draft.kind === 'prompt' ? (
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">
+                    指令模板（可使用 {'{{参数名}}'} 占位符）
                   </span>
                   <textarea
-                    value={draft.argvText}
-                    onChange={(event) => updateDraft({ argvText: event.target.value })}
-                    rows={4}
-                    spellCheck={false}
-                    placeholder="-i {{INPUT_0}} -c:v libx264 -crf {{crf}} {{OUTPUT}}"
-                    className="morf-scroll w-full resize-y rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-2 font-mono text-[11px] text-[var(--morf-text)] outline-none focus:border-[var(--morf-accent)]"
+                    value={draft.promptTemplate}
+                    onChange={(event) => updateDraft({ promptTemplate: event.target.value })}
+                    rows={3}
+                    placeholder="例如：把视频压缩到 {{target}} 以内，尽量保持画质"
+                    className="morf-scroll w-full resize-y rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-2 font-mono text-[11px] leading-relaxed text-[var(--morf-text)] transition-colors focus:border-[var(--morf-accent)]"
                   />
+                  <p className="text-[10.5px] leading-relaxed text-[var(--morf-text-muted)]">
+                    自然语言指令预设会作为快捷指令填入 AI 指令台，由模型生成完整方案。
+                  </p>
                 </label>
-              </>
-            )}
-
-            {/* Parameter slots */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">参数槽位</span>
-                <button
-                  type="button"
-                  onClick={addParameter}
-                  className="flex items-center gap-1 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 text-[10px] text-[var(--morf-text-secondary)] hover:text-[var(--morf-accent)]"
-                >
-                  <Plus size={10} aria-hidden />
-                  添加参数
-                </button>
-              </div>
-              {draft.parameters.length === 0 ? (
-                <p className="rounded-md border border-dashed border-[var(--morf-border)] px-2.5 py-1.5 text-[10.5px] text-[var(--morf-text-muted)]">
-                  暂无参数槽位；可使用 {'{{key}}'} 占位符自动解析，也可点「添加参数」声明中文标签与默认值。
-                </p>
               ) : (
-                <ul className="space-y-2">
-                  {draft.parameters.map((parameter, index) => (
-                    <li
-                      key={index}
-                      className="space-y-1.5 rounded-md border border-[var(--morf-border)]/70 bg-[var(--morf-surface-recessed)] p-2"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          value={parameter.key}
-                          onChange={(event) => updateParameter(index, { key: event.target.value })}
-                          placeholder="key"
-                          className="w-24 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--morf-text)]"
-                        />
-                        <input
-                          type="text"
-                          value={parameter.label}
-                          onChange={(event) => updateParameter(index, { label: event.target.value })}
-                          placeholder="中文标签"
-                          className="min-w-0 flex-1 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 text-[11px] text-[var(--morf-text)]"
-                        />
-                        <select
-                          value={parameter.type}
-                          onChange={(event) =>
-                            updateParameter(index, { type: event.target.value as PresetParameterType })
-                          }
-                          className="rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 text-[11px] text-[var(--morf-text)]"
-                        >
-                          {(['string', 'number', 'select'] as PresetParameterType[]).map((type) => (
-                            <option key={type} value={type}>
-                              {PARAM_TYPE_LABEL[type]}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => removeParameter(index)}
-                          className="rounded p-1 text-[var(--morf-text-muted)] hover:text-[var(--morf-danger)]"
-                          aria-label="移除参数"
-                          title="移除该参数"
-                        >
-                          <Trash2 size={11} aria-hidden />
-                        </button>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type={parameter.type === 'number' ? 'number' : 'text'}
-                          value={parameter.defaultValue}
-                          onChange={(event) => updateParameter(index, { defaultValue: event.target.value })}
-                          placeholder="默认值"
-                          className="tabular-nums min-w-0 flex-1 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--morf-text)]"
-                        />
-                        {parameter.type === 'select' ? (
+                <>
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">输出后缀</span>
+                      <input
+                        type="text"
+                        value={draft.outputSuffix}
+                        onChange={(event) => updateDraft({ outputSuffix: event.target.value })}
+                        placeholder="_custom"
+                        className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2 py-1.5 font-mono text-xs text-[var(--morf-text)] transition-colors focus:border-[var(--morf-accent)]"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">输出扩展名</span>
+                      <input
+                        type="text"
+                        value={draft.outputExt}
+                        onChange={(event) => updateDraft({ outputExt: event.target.value.replace(/^\./, '') })}
+                        placeholder="mp4"
+                        className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2 py-1.5 font-mono text-xs text-[var(--morf-text)] transition-colors focus:border-[var(--morf-accent)]"
+                      />
+                    </label>
+                    <div className="block space-y-1">
+                      <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">占位符</span>
+                      <p className="rounded-md border border-dashed border-[var(--morf-border)] bg-[var(--morf-surface-recessed)]/60 px-2 py-1.5 font-mono text-[10px] leading-tight text-[var(--morf-text-muted)]">
+                        {'{{INPUT_0}}'} {'{{OUTPUT}}'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">
+                      FFmpeg 参数模板（不含 ffmpeg 可执行文件名）
+                    </span>
+                    <textarea
+                      value={draft.argvText}
+                      onChange={(event) => updateDraft({ argvText: event.target.value })}
+                      rows={3}
+                      spellCheck={false}
+                      placeholder="-i {{INPUT_0}} -c:v libx264 -crf {{crf}} {{OUTPUT}}"
+                      className="morf-scroll w-full resize-y rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-2 font-mono text-[11px] leading-relaxed text-[var(--morf-text)] transition-colors focus:border-[var(--morf-accent)]"
+                    />
+                  </label>
+                </>
+              )}
+
+              {/* Parameter slots */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[var(--morf-text-secondary)]">
+                    参数槽位 {draft.parameters.length > 0 ? `(${draft.parameters.length})` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={addParameter}
+                    className="flex items-center gap-1 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--morf-text-secondary)] transition-colors hover:border-[var(--morf-accent)]/50 hover:text-[var(--morf-accent)]"
+                  >
+                    <Plus size={10.5} aria-hidden />
+                    添加参数
+                  </button>
+                </div>
+                {draft.parameters.length === 0 ? (
+                  <p className="rounded-md border border-dashed border-[var(--morf-border)] bg-[var(--morf-surface-recessed)]/50 px-2.5 py-2 text-[10.5px] leading-relaxed text-[var(--morf-text-muted)]">
+                    暂无参数槽位；可使用 {'{{key}}'} 占位符自动解析，也可点「添加参数」声明中文标签与默认值。
+                  </p>
+                ) : (
+                  <ul className="space-y-2">
+                    {draft.parameters.map((parameter, index) => (
+                      <li
+                        key={index}
+                        className="space-y-2 rounded-lg border border-[var(--morf-border)]/80 bg-[var(--morf-surface-recessed)] p-2.5"
+                      >
+                        <div className="flex items-center gap-2">
                           <input
                             type="text"
-                            value={parameter.optionsText}
-                            onChange={(event) => updateParameter(index, { optionsText: event.target.value })}
-                            placeholder="选项，用逗号分隔"
-                            className="min-w-0 flex-1 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 text-[11px] text-[var(--morf-text)]"
+                            value={parameter.key}
+                            onChange={(event) => updateParameter(index, { key: event.target.value })}
+                            placeholder="参数键 (如 target)"
+                            aria-label={`参数 ${index + 1} 键名`}
+                            className="w-24 shrink-0 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 font-mono text-[11px] text-[var(--morf-text)] focus:border-[var(--morf-accent)]"
                           />
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                          <input
+                            type="text"
+                            value={parameter.label}
+                            onChange={(event) => updateParameter(index, { label: event.target.value })}
+                            placeholder="中文显示标签"
+                            aria-label={`参数 ${index + 1} 标签`}
+                            className="min-w-0 flex-1 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 text-[11px] text-[var(--morf-text)] focus:border-[var(--morf-accent)]"
+                          />
+                          <select
+                            value={parameter.type}
+                            onChange={(event) =>
+                              updateParameter(index, { type: event.target.value as PresetParameterType })
+                            }
+                            aria-label={`参数 ${index + 1} 类型`}
+                            className="shrink-0 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 text-[11px] text-[var(--morf-text)]"
+                          >
+                            {(['string', 'number', 'select'] as PresetParameterType[]).map((type) => (
+                              <option key={type} value={type}>
+                                {PARAM_TYPE_LABEL[type]}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => removeParameter(index)}
+                            className="shrink-0 rounded-md p-1 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)]"
+                            aria-label="移除参数"
+                            title="移除该参数"
+                          >
+                            <Trash2 size={12} aria-hidden />
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type={parameter.type === 'number' ? 'number' : 'text'}
+                            value={parameter.defaultValue}
+                            onChange={(event) => updateParameter(index, { defaultValue: event.target.value })}
+                            placeholder="默认值"
+                            aria-label={`参数 ${index + 1} 默认值`}
+                            className="tabular-nums min-w-0 flex-1 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 font-mono text-[11px] text-[var(--morf-text)] focus:border-[var(--morf-accent)]"
+                          />
+                          {parameter.type === 'select' ? (
+                            <input
+                              type="text"
+                              value={parameter.optionsText}
+                              onChange={(event) => updateParameter(index, { optionsText: event.target.value })}
+                              placeholder="下拉选项，用逗号分隔"
+                              aria-label={`参数 ${index + 1} 选项`}
+                              className="min-w-0 flex-1 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 text-[11px] text-[var(--morf-text)] focus:border-[var(--morf-accent)]"
+                            />
+                          ) : null}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
 
-            {/* Save / cancel */}
-            <div className="flex items-center gap-1.5 pt-1">
+            {/* Pinned editor footer */}
+            <div className="flex shrink-0 items-center gap-2 border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-3.5 py-2.5 text-xs">
               <button
                 type="button"
                 onClick={() => void onSaveDraft()}
                 disabled={!draftValid || savingDraft}
-                className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] transition-colors hover:bg-[var(--morf-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] shadow-xs transition-colors hover:bg-[var(--morf-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                 data-testid="preset-editor-save"
               >
-                <Check size={12} aria-hidden />
+                <Check size={12.5} aria-hidden />
                 {savingDraft ? '保存中…' : '保存预设'}
               </button>
               <button
                 type="button"
                 onClick={cancelEditor}
-                className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] text-[var(--morf-text-muted)] hover:text-[var(--morf-text)]"
+                className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-3 py-1.5 text-[11px] font-medium text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
               >
-                <X size={11} aria-hidden />
+                <X size={11.5} aria-hidden />
                 取消
               </button>
               {!draftValid ? (
-                <span className="text-[10.5px] text-[var(--morf-warning)]">
+                <span className="ml-auto text-[10.5px] font-medium text-[var(--morf-warning)]">
                   {draft.name.trim().length === 0
                     ? '请填写预设名称'
                     : draft.kind === 'prompt'
@@ -710,7 +721,7 @@ export function PresetsDrawer(): React.JSX.Element | null {
             ) : null}
 
             {/* Preset list */}
-            <div className="morf-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
+            <div className="morf-scroll min-h-[116px] flex-1 overflow-y-auto p-2.5">
               {loading && presets.length === 0 ? (
                 <p className="p-3 text-xs text-[var(--morf-text-muted)]">正在加载预设模板…</p>
               ) : filteredPresets.length === 0 ? (
@@ -727,6 +738,8 @@ export function PresetsDrawer(): React.JSX.Element | null {
                       <li key={preset.id}>
                         <div
                           className={`rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                            !isBuiltin ? 'border-l-2 border-l-[var(--morf-accent)]' : ''
+                          } ${
                             isSelected
                               ? 'border-[var(--morf-accent)] bg-[var(--morf-accent-soft)]'
                               : 'border-[var(--morf-border)]/70 bg-[var(--morf-surface-recessed)] hover:border-[var(--morf-border-strong)] hover:bg-[var(--morf-surface-hover)]'
@@ -745,11 +758,15 @@ export function PresetsDrawer(): React.JSX.Element | null {
                                     指令
                                   </span>
                                 ) : null}
-                                {!isBuiltin ? (
-                                  <span className="shrink-0 rounded border border-[var(--morf-accent)]/35 bg-[var(--morf-accent-soft)] px-1.5 py-0.2 text-[10px] font-medium text-[var(--morf-accent)]">
+                                {isBuiltin ? (
+                                  <span className="shrink-0 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.2 text-[10px] text-[var(--morf-text-muted)]">
+                                    内置
+                                  </span>
+                                ) : (
+                                  <span className="shrink-0 rounded border border-[var(--morf-accent)]/40 bg-[var(--morf-accent-soft)] px-1.5 py-0.2 text-[10px] font-medium text-[var(--morf-accent)]">
                                     自定义
                                   </span>
-                                ) : null}
+                                )}
                                 <span className="ml-auto shrink-0 rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 text-[10px] text-[var(--morf-text-muted)]">
                                   {catLabel}
                                 </span>
@@ -785,21 +802,21 @@ export function PresetsDrawer(): React.JSX.Element | null {
                             ) : null}
                           </div>
                           {confirming ? (
-                            <div className="mt-1.5 flex items-center justify-end gap-1.5 border-t border-[var(--morf-border)] pt-1.5">
-                              <span className="mr-auto text-[10.5px] text-[var(--morf-danger)]">
+                            <div className="mt-2 flex items-center justify-end gap-1.5 rounded-md border border-[var(--morf-danger)]/35 bg-[var(--morf-danger)]/10 px-2 py-1.5">
+                              <span className="mr-auto text-[10.5px] font-medium text-[var(--morf-danger)]">
                                 确认删除该自定义预设？
                               </span>
                               <button
                                 type="button"
                                 onClick={() => void onConfirmDelete(preset.id)}
-                                className="rounded bg-[var(--morf-danger)] px-2 py-0.5 text-[10.5px] font-medium text-white hover:opacity-90"
+                                className="rounded bg-[var(--morf-danger-solid)] px-2 py-0.5 text-[10.5px] font-semibold text-white transition-colors hover:bg-[var(--morf-danger-solid-hover)]"
                               >
                                 确认删除
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteId(null)}
-                                className="rounded px-1.5 py-0.5 text-[10.5px] text-[var(--morf-text-muted)] hover:text-[var(--morf-text)]"
+                                className="rounded px-1.5 py-0.5 text-[10.5px] text-[var(--morf-text-secondary)] hover:text-[var(--morf-text)]"
                               >
                                 取消
                               </button>
@@ -814,169 +831,201 @@ export function PresetsDrawer(): React.JSX.Element | null {
             </div>
 
             {/* Selected preset detail / parameter editor */}
-            {selected ? (
-              <div className="morf-scroll max-h-[56%] shrink-0 space-y-2.5 overflow-y-auto border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] p-3.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="truncate font-semibold text-[var(--morf-text)]">{selected.name}</p>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {selected.kind === 'prompt' ? (
-                      <span className="rounded border border-[var(--morf-cyan)]/40 bg-[var(--morf-cyan)]/10 px-1.5 py-0.5 text-[10px] font-medium text-[var(--morf-cyan)]">
-                        自然语言指令
+            {selected ? (() => {
+              const isTimeRangePreset = selected.id === 'lossless-trim' || selected.id === 'remove-time-range';
+              const isSelectedBuiltin = builtinIds.includes(selected.id);
+              return (
+                <div
+                  className={`morf-scroll shrink-0 overflow-y-auto border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] text-xs ${
+                    isTimeRangePreset ? 'max-h-[68%] space-y-2 p-2.5' : 'max-h-[56%] space-y-2.5 p-3'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="truncate font-semibold text-[var(--morf-text)]">{selected.name}</p>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span
+                        className={`rounded border px-1.5 py-0.2 text-[10px] ${
+                          isSelectedBuiltin
+                            ? 'border-[var(--morf-border)] bg-[var(--morf-surface)] text-[var(--morf-text-muted)]'
+                            : 'border-[var(--morf-accent)]/40 bg-[var(--morf-accent-soft)] font-medium text-[var(--morf-accent)]'
+                        }`}
+                      >
+                        {isSelectedBuiltin ? '内置' : '自定义'}
                       </span>
-                    ) : (
-                      <span className="font-mono text-[10.5px] text-[var(--morf-text-muted)]">
-                        .{selected.outputExt}
-                      </span>
-                    )}
+                      {selected.kind === 'prompt' ? (
+                        <span className="rounded border border-[var(--morf-cyan)]/40 bg-[var(--morf-cyan)]/10 px-1.5 py-0.2 text-[10px] font-medium text-[var(--morf-cyan)]">
+                          自然语言指令
+                        </span>
+                      ) : (
+                        <span className="font-mono text-[10.5px] text-[var(--morf-text-muted)]">
+                          .{selected.outputExt}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-                {selected.description ? (
-                  <p className="text-[11px] leading-relaxed text-[var(--morf-text-muted)]">{selected.description}</p>
-                ) : null}
+                  {selected.description ? (
+                    <p className="text-[11px] leading-relaxed text-[var(--morf-text-muted)]">{selected.description}</p>
+                  ) : null}
 
-                {selected.kind === 'prompt' && selected.promptTemplate ? (
-                  <div className="rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5">
-                    <p className="mb-0.5 text-[10px] tracking-wide text-[var(--morf-text-muted)]">指令模板</p>
-                    <p className="font-mono text-[11px] leading-relaxed break-words text-[var(--morf-text-secondary)]">
-                      {renderPromptTemplate(selected.promptTemplate, selected, paramValues)}
+                  {selected.kind === 'prompt' && selected.promptTemplate && !isTimeRangePreset ? (
+                    <div className="rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5">
+                      <p className="mb-0.5 text-[10px] tracking-wide text-[var(--morf-text-muted)]">指令模板</p>
+                      <p className="font-mono text-[11px] leading-relaxed break-words text-[var(--morf-text-secondary)]">
+                        {renderPromptTemplate(selected.promptTemplate, selected, paramValues)}
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {/* Interactive H:M:S builder for trim-related presets */}
+                  {isTimeRangePreset ? (
+                    <TimeRangeBuilder
+                      key={selected.id}
+                      initialMode={selected.id === 'remove-time-range' ? 'remove' : 'keep'}
+                      durationSec={durationSec}
+                      {...(selected.id === 'lossless-trim'
+                        ? {
+                            onRenderOffline: async ({ start, end }: { start: string; end: string }) => {
+                              setPresetParam('start', start);
+                              setPresetParam('end', end);
+                              await useMorfStore.getState().renderSelectedPreset();
+                            },
+                          }
+                        : {})}
+                    />
+                  ) : selected.parameters.length === 0 ? (
+                    <p className="text-[11px] text-[var(--morf-text-muted)]">
+                      {selected.kind === 'prompt' ? '此指令预设无需额外参数。' : '此预设无需额外参数，可直接应用。'}
                     </p>
-                  </div>
-                ) : null}
-
-                {/* Interactive H:M:S builder for trim-related presets */}
-                {selected.id === 'lossless-trim' || selected.id === 'remove-time-range' ? (
-                  <TimeRangeBuilder
-                    initialMode={selected.id === 'remove-time-range' ? 'remove' : 'keep'}
-                    durationSec={durationSec}
-                    {...(selected.id === 'lossless-trim'
-                      ? {
-                          onRenderOffline: async ({ start, end }: { start: string; end: string }) => {
-                            setPresetParam('start', start);
-                            setPresetParam('end', end);
-                            await useMorfStore.getState().renderSelectedPreset();
-                          },
-                        }
-                      : {})}
-                  />
-                ) : null}
-
-                {selected.parameters.length === 0 ? (
-                  <p className="text-[11px] text-[var(--morf-text-muted)]">
-                    {selected.kind === 'prompt' ? '此指令预设无需额外参数。' : '此预设无需额外参数，可直接应用。'}
-                  </p>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2">
-                    {selected.parameters.map((parameter) => (
-                      <label key={parameter.key} className="block space-y-1">
-                        <span className="text-[11px] text-[var(--morf-text-secondary)]">{parameter.label}</span>
-                        {parameter.type === 'select' ? (
-                          <select
-                            value={String(paramValues[parameter.key] ?? parameter.defaultValue)}
-                            onChange={(event) => setPresetParam(parameter.key, event.target.value)}
-                            className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 font-mono text-xs text-[var(--morf-text)]"
-                          >
-                            {(parameter.options ?? []).map((option) => (
-                              <option key={option} value={option}>
-                                {option}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            type={parameter.type === 'number' ? 'number' : 'text'}
-                            value={String(paramValues[parameter.key] ?? parameter.defaultValue)}
-                            min={parameter.min}
-                            max={parameter.max}
-                            onChange={(event) =>
-                              setPresetParam(
-                                parameter.key,
-                                parameter.type === 'number' ? Number(event.target.value) : event.target.value,
-                              )
-                            }
-                            className="tabular-nums w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 font-mono text-xs text-[var(--morf-text)]"
-                          />
-                        )}
-                      </label>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {selected.kind === 'prompt' ? (
-                    <button
-                      type="button"
-                      onClick={() => promptSelectedPreset()}
-                      className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] transition-colors hover:bg-[var(--morf-accent-hover)]"
-                      title="将渲染后的自然语言指令填入指令台"
-                    >
-                      <Wand2 size={12} aria-hidden />
-                      一键填入输入框
-                    </button>
                   ) : (
-                    <>
+                    <div className="grid grid-cols-1 gap-2">
+                      {selected.parameters.map((parameter) => (
+                        <label key={parameter.key} className="block space-y-1">
+                          <span className="text-[11px] text-[var(--morf-text-secondary)]">{parameter.label}</span>
+                          {parameter.type === 'select' ? (
+                            <select
+                              value={String(paramValues[parameter.key] ?? parameter.defaultValue)}
+                              onChange={(event) => setPresetParam(parameter.key, event.target.value)}
+                              className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 font-mono text-xs text-[var(--morf-text)]"
+                            >
+                              {(parameter.options ?? []).map((option) => (
+                                <option key={option} value={option}>
+                                  {option}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type={parameter.type === 'number' ? 'number' : 'text'}
+                              value={String(paramValues[parameter.key] ?? parameter.defaultValue)}
+                              min={parameter.min}
+                              max={parameter.max}
+                              onChange={(event) =>
+                                setPresetParam(
+                                  parameter.key,
+                                  parameter.type === 'number' ? Number(event.target.value) : event.target.value,
+                                )
+                              }
+                              className="tabular-nums w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 font-mono text-xs text-[var(--morf-text)]"
+                            />
+                          )}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+
+                  {isTimeRangePreset ? (
+                    <div className="flex items-center justify-end gap-1.5">
                       <button
                         type="button"
-                        onClick={() => void renderSelectedPreset()}
-                        className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] transition-colors hover:bg-[var(--morf-accent-hover)]"
+                        onClick={() => void onSaveCopy(selected)}
+                        className="flex items-center gap-1 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 text-[10.5px] text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+                        title="保存一份可编辑的自定义副本"
                       >
-                        <Play size={12} aria-hidden />
-                        应用并生成方案
+                        <Save size={11} aria-hidden />
+                        另存副本
                       </button>
-                      {selected.promptTemplate ? (
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {selected.kind === 'prompt' ? (
                         <button
                           type="button"
                           onClick={() => promptSelectedPreset()}
-                          className="flex items-center gap-1.5 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--morf-accent)] transition-colors hover:bg-[var(--morf-accent-soft)]"
-                          title="将对应的自然语言指令填入指令台"
+                          className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] shadow-xs transition-colors hover:bg-[var(--morf-accent-hover)]"
+                          title="将渲染后的自然语言指令填入指令台"
                         >
-                          <Wand2 size={11.5} aria-hidden />
+                          <Wand2 size={12} aria-hidden />
                           一键填入输入框
                         </button>
-                      ) : null}
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => resetPresetParams(selected.id)}
-                    className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] text-[var(--morf-text-secondary)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
-                    title="恢复默认参数"
-                  >
-                    <RotateCcw size={11.5} aria-hidden />
-                    重置
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void onSaveCopy(selected)}
-                    className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] text-[var(--morf-text-secondary)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
-                    title="保存一份可编辑的自定义副本"
-                  >
-                    <Save size={11.5} aria-hidden />
-                    另存副本
-                  </button>
-                  {builtinIds.includes(selected.id) ? null : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={startEditSelected}
-                        className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] text-[var(--morf-text-secondary)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
-                        title="编辑此自定义预设"
-                      >
-                        <Pencil size={11.5} aria-hidden />
-                        编辑
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(selected.id)}
-                        className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] text-[var(--morf-text-muted)] hover:border-[var(--morf-danger)]/40 hover:text-[var(--morf-danger)]"
-                      >
-                        <Trash2 size={11.5} aria-hidden />
-                        删除
-                      </button>
-                    </>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void renderSelectedPreset()}
+                            className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] shadow-xs transition-colors hover:bg-[var(--morf-accent-hover)]"
+                          >
+                            <Play size={12} aria-hidden />
+                            应用并生成方案
+                          </button>
+                          {selected.promptTemplate ? (
+                            <button
+                              type="button"
+                              onClick={() => promptSelectedPreset()}
+                              className="flex items-center gap-1.5 rounded-lg border border-[var(--morf-accent)]/40 bg-[var(--morf-accent-soft)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--morf-accent)] transition-colors hover:bg-[var(--morf-accent)] hover:text-[var(--morf-accent-contrast)]"
+                              title="将对应的自然语言指令填入指令台"
+                            >
+                              <Wand2 size={11.5} aria-hidden />
+                              一键填入输入框
+                            </button>
+                          ) : null}
+                        </>
+                      )}
+                      <div className="ml-auto flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => resetPresetParams(selected.id)}
+                          className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1.5 text-[11px] text-[var(--morf-text-secondary)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+                          title="恢复默认参数"
+                        >
+                          <RotateCcw size={11.5} aria-hidden />
+                          重置
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onSaveCopy(selected)}
+                          className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1.5 text-[11px] text-[var(--morf-text-secondary)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+                          title="保存一份可编辑的自定义副本"
+                        >
+                          <Save size={11.5} aria-hidden />
+                          另存副本
+                        </button>
+                        {isSelectedBuiltin ? null : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={startEditSelected}
+                              className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1.5 text-[11px] text-[var(--morf-text-secondary)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+                              title="编辑此自定义预设"
+                            >
+                              <Pencil size={11.5} aria-hidden />
+                              编辑
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(selected.id)}
+                              className="flex items-center gap-1 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1.5 text-[11px] text-[var(--morf-text-muted)] hover:border-[var(--morf-danger)]/40 hover:text-[var(--morf-danger)]"
+                            >
+                              <Trash2 size={11.5} aria-hidden />
+                              删除
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   )}
                 </div>
-              </div>
-            ) : null}
+              );
+            })() : null}
 
             {/* Import / Export bar */}
             <div className="flex shrink-0 items-center justify-between border-t border-[var(--morf-border)] px-3.5 py-2">

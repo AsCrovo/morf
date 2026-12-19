@@ -86,7 +86,7 @@ export function App(): React.JSX.Element {
         </div>
 
         {/* Right main stage: Prompt -> Plan Review -> Task Queue */}
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+        <div className="morf-scroll flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 overflow-y-auto">
           <PromptConsole />
           <PlanReviewCard />
           <TaskQueue />

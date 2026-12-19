@@ -1,7 +1,7 @@
-import { Clock, Plus, Scissors, Trash2, Wand2 } from 'lucide-react';
+import { Clock, Plus, Scissors, Trash2, Wand2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { formatHms, formatSecondsToHms, parseHmsToSeconds } from '../lib/format';
+import { formatSecondsToHms, parseHmsToSeconds } from '../lib/format';
 import {
   buildTimeRangePrompt,
   segmentEndSeconds,
@@ -26,6 +26,8 @@ export interface TimeRangeBuilderProps {
   onRenderOffline?: (params: { start: string; end: string }) => void | Promise<void>;
   /** Called after `一键填入输入框` writes the prompt (before focus). */
   onFilled?: () => void;
+  /** Optional close handler when rendered as an inline panel inside PromptConsole. */
+  onClose?: () => void;
 }
 
 function emptySegment(): TimeRangeSegment {
@@ -49,49 +51,66 @@ function HmsField({ label, hours, minutes, seconds, onChange, testId }: HmsField
     return Math.min(max, Math.max(0, Math.trunc(parsed)));
   };
   const inputClass =
-    'tabular-nums w-[52px] rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] px-1.5 py-1 text-center font-mono text-xs text-[var(--morf-text)] outline-none transition-colors focus:border-[var(--morf-accent)]';
+    'morf-no-spinner tabular-nums w-9 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1 py-0.5 text-center font-mono text-xs text-[var(--morf-text)] transition-colors focus:border-[var(--morf-accent)] focus-visible:outline-2 focus-visible:outline-[var(--morf-accent)] focus-visible:outline-offset-1';
 
   return (
-    <div className="flex items-center gap-1" data-testid={testId}>
-      <span className="mr-1 text-[11px] text-[var(--morf-text-secondary)]">{label}</span>
-      <input
-        type="number"
-        inputMode="numeric"
-        min={0}
-        max={99}
-        step={1}
-        value={hours}
-        onChange={(event) => onChange({ h: clamp(event.target.value, 99), m: minutes, s: seconds })}
-        className={inputClass}
-        aria-label={`${label} 时`}
-        title="时 (0–99)"
-      />
-      <span className="text-[var(--morf-text-muted)]">:</span>
-      <input
-        type="number"
-        inputMode="numeric"
-        min={0}
-        max={59}
-        step={1}
-        value={minutes}
-        onChange={(event) => onChange({ h: hours, m: clamp(event.target.value, 59), s: seconds })}
-        className={inputClass}
-        aria-label={`${label} 分`}
-        title="分 (0–59)"
-      />
-      <span className="text-[var(--morf-text-muted)]">:</span>
-      <input
-        type="number"
-        inputMode="numeric"
-        min={0}
-        max={59}
-        step={1}
-        value={seconds}
-        onChange={(event) => onChange({ h: hours, m: minutes, s: clamp(event.target.value, 59) })}
-        className={inputClass}
-        aria-label={`${label} 秒`}
-        title="秒 (0–59)"
-      />
+    <div className="flex items-center gap-1.5" data-testid={testId}>
+      <span className="w-[46px] shrink-0 text-[11px] font-medium text-[var(--morf-text-secondary)]">
+        {label}
+      </span>
+      <div className="flex items-center gap-1">
+        <label className="flex items-center gap-0.5">
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={99}
+            step={1}
+            value={hours}
+            onChange={(event) => onChange({ h: clamp(event.target.value, 99), m: minutes, s: seconds })}
+            className={inputClass}
+            aria-label={`${label} 时`}
+            title="时 (0–99)"
+          />
+          <span className="text-[10.5px] text-[var(--morf-text-muted)]">时</span>
+        </label>
+        <span className="font-mono text-[11px] text-[var(--morf-text-muted)]" aria-hidden>
+          :
+        </span>
+        <label className="flex items-center gap-0.5">
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={59}
+            step={1}
+            value={minutes}
+            onChange={(event) => onChange({ h: hours, m: clamp(event.target.value, 59), s: seconds })}
+            className={inputClass}
+            aria-label={`${label} 分`}
+            title="分 (0–59)"
+          />
+          <span className="text-[10.5px] text-[var(--morf-text-muted)]">分</span>
+        </label>
+        <span className="font-mono text-[11px] text-[var(--morf-text-muted)]" aria-hidden>
+          :
+        </span>
+        <label className="flex items-center gap-0.5">
+          <input
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={59}
+            step={1}
+            value={seconds}
+            onChange={(event) => onChange({ h: hours, m: minutes, s: clamp(event.target.value, 59) })}
+            className={inputClass}
+            aria-label={`${label} 秒`}
+            title="秒 (0–59)"
+          />
+          <span className="text-[10.5px] text-[var(--morf-text-muted)]">秒</span>
+        </label>
+      </div>
     </div>
   );
 }
@@ -101,6 +120,7 @@ export function TimeRangeBuilder({
   durationSec = null,
   onRenderOffline,
   onFilled,
+  onClose,
 }: TimeRangeBuilderProps): React.JSX.Element {
   const setUserPrompt = useMorfStore((state) => state.setUserPrompt);
   const requestPromptFocus = useMorfStore((state) => state.requestPromptFocus);
@@ -167,10 +187,10 @@ export function TimeRangeBuilder({
 
   return (
     <div
-      className="space-y-2.5 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] p-2.5 text-xs"
+      className="@container space-y-1.5 rounded-lg border border-[var(--morf-border-strong)]/80 bg-[var(--morf-surface-raised)] p-2 text-xs"
       data-testid="time-range-builder"
     >
-      {/* Mode segmented toggle */}
+      {/* Mode segmented toggle + reference duration */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
           className="flex items-center rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface-recessed)] p-0.5 text-[11px]"
@@ -181,9 +201,9 @@ export function TimeRangeBuilder({
             type="button"
             onClick={() => setMode('keep')}
             aria-pressed={mode === 'keep'}
-            className={`rounded px-2.5 py-1 font-medium transition-colors ${
+            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
               mode === 'keep'
-                ? 'bg-[var(--morf-accent)] text-[var(--morf-accent-contrast)]'
+                ? 'bg-[var(--morf-accent)] text-[var(--morf-accent-contrast)] shadow-xs'
                 : 'text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
             }`}
           >
@@ -193,9 +213,9 @@ export function TimeRangeBuilder({
             type="button"
             onClick={() => setMode('remove')}
             aria-pressed={mode === 'remove'}
-            className={`rounded px-2.5 py-1 font-medium transition-colors ${
+            className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
               mode === 'remove'
-                ? 'bg-[var(--morf-danger)] text-white'
+                ? 'bg-[var(--morf-danger-solid)] text-white shadow-xs'
                 : 'text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
             }`}
           >
@@ -203,32 +223,45 @@ export function TimeRangeBuilder({
           </button>
         </div>
 
-        {durationSec !== null && Number.isFinite(durationSec) && durationSec > 0 ? (
-          <span className="tabular-nums flex items-center gap-1 text-[10.5px] text-[var(--morf-text-muted)]">
-            <Clock size={11} aria-hidden />
-            参考时长 {formatSecondsToHms(durationSec)}
-          </span>
-        ) : null}
+        <div className="flex items-center gap-1.5">
+          {durationSec !== null && Number.isFinite(durationSec) && durationSec > 0 ? (
+            <span className="tabular-nums inline-flex items-center gap-1 rounded-full border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-0.5 text-[10.5px] text-[var(--morf-text-muted)]">
+              <Clock size={10.5} aria-hidden />
+              参考时长 {formatSecondsToHms(durationSec)}
+            </span>
+          ) : null}
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="收起时间区间面板"
+              title="收起面板"
+              className="rounded-md p-1 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)]"
+            >
+              <X size={13} aria-hidden />
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {/* Segment rows */}
-      <div className="space-y-2">
+      <div className="space-y-1.5">
         {segments.map((segment, index) => (
           <div
             key={index}
-            className="space-y-1.5 rounded-md border border-[var(--morf-border)]/70 bg-[var(--morf-surface-recessed)] p-2"
+            className="flex flex-col gap-1.5 rounded-md border border-[var(--morf-border)]/80 bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 @[640px]:flex-row @[640px]:items-center @[640px]:justify-between"
           >
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex items-center justify-between gap-1.5 @[640px]:shrink-0">
               <span className="flex items-center gap-1 text-[10.5px] font-medium text-[var(--morf-text-secondary)]">
-                <Scissors size={11} aria-hidden />
-                {segments.length > 1 ? `区间 ${index + 1}` : '时间区间'}
+                <Scissors size={11} className="text-[var(--morf-accent)]" aria-hidden />
+                {segments.length > 1 ? `区间 ${index + 1}` : '区间'}
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1 @[640px]:hidden">
                 {durationSec !== null && Number.isFinite(durationSec) && durationSec > 0 ? (
                   <button
                     type="button"
                     onClick={() => setSegmentEndToTail(index)}
-                    className="rounded border border-[var(--morf-border)] bg-[var(--morf-surface)] px-1.5 py-0.5 text-[10px] text-[var(--morf-accent)] transition-colors hover:bg-[var(--morf-accent-soft)]"
+                    className="rounded border border-[var(--morf-accent)]/35 bg-[var(--morf-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--morf-accent)] transition-colors hover:bg-[var(--morf-accent)] hover:text-[var(--morf-accent-contrast)]"
                     title="将结束时间设为已知片尾时长"
                   >
                     设为片尾
@@ -238,17 +271,17 @@ export function TimeRangeBuilder({
                   <button
                     type="button"
                     onClick={() => removeSegment(index)}
-                    className="rounded p-1 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)]"
+                    className="rounded p-0.5 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)]"
                     aria-label={`移除区间 ${index + 1}`}
                     title="移除该区间"
                   >
-                    <Trash2 size={11} aria-hidden />
+                    <Trash2 size={11.5} aria-hidden />
                   </button>
                 ) : null}
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5 lg:flex-row lg:items-center lg:gap-3">
+            <div className="flex flex-col gap-1.5 @[520px]:flex-row @[520px]:items-center @[520px]:gap-4">
               <HmsField
                 label="开始时间"
                 hours={segment.startH}
@@ -266,42 +299,61 @@ export function TimeRangeBuilder({
                 testId={`segment-${index}-end`}
               />
             </div>
+
+            <div className="hidden items-center gap-1 @[640px]:flex">
+              {durationSec !== null && Number.isFinite(durationSec) && durationSec > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setSegmentEndToTail(index)}
+                  className="rounded border border-[var(--morf-accent)]/35 bg-[var(--morf-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--morf-accent)] transition-colors hover:bg-[var(--morf-accent)] hover:text-[var(--morf-accent-contrast)]"
+                  title="将结束时间设为已知片尾时长"
+                >
+                  设为片尾
+                </button>
+              ) : null}
+              {segments.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => removeSegment(index)}
+                  className="rounded p-0.5 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)]"
+                  aria-label={`移除区间 ${index + 1}`}
+                  title="移除该区间"
+                >
+                  <Trash2 size={11.5} aria-hidden />
+                </button>
+              ) : null}
+            </div>
           </div>
         ))}
       </div>
 
-      <button
-        type="button"
-        onClick={addSegment}
-        className="flex items-center gap-1 rounded-md border border-dashed border-[var(--morf-border-strong)] px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:border-[var(--morf-accent)]/50 hover:text-[var(--morf-accent)]"
-      >
-        <Plus size={11} aria-hidden />
-        添加区间
-      </button>
-
       {/* Live validation warning */}
       {validationError ? (
-        <p className="rounded-md border border-[var(--morf-danger)]/35 bg-[var(--morf-danger)]/10 px-2 py-1 text-[11px] text-[var(--morf-danger)]">
+        <p
+          role="alert"
+          className="rounded-md border border-[var(--morf-danger)]/40 bg-[var(--morf-danger)]/12 px-2.5 py-1 text-[11px] font-medium text-[var(--morf-danger)]"
+        >
           {validationError}
         </p>
       ) : null}
 
       {/* Live Chinese instruction preview */}
-      <div className="rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5">
-        <p className="mb-0.5 text-[10px] tracking-wide text-[var(--morf-text-muted)]">指令预览</p>
-        <p className="font-mono text-[11px] leading-relaxed break-words text-[var(--morf-text-secondary)]">
+      <div className="flex flex-col gap-0.5 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1 @[640px]:flex-row @[640px]:items-center @[640px]:gap-2">
+        <span className="shrink-0 text-[10px] tracking-wide text-[var(--morf-text-muted)]">指令预览</span>
+        <p className="min-w-0 font-mono text-[11px] leading-snug break-words text-[var(--morf-text-secondary)] @[640px]:truncate" title={prompt}>
           {prompt}
         </p>
       </div>
 
+      {/* Primary fill action + secondary add-segment / offline render */}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
           onClick={onFillPrompt}
           disabled={!valid}
-          className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] transition-colors hover:bg-[var(--morf-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] shadow-xs transition-colors hover:bg-[var(--morf-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <Wand2 size={12} aria-hidden />
+          <Wand2 size={12.5} aria-hidden />
           一键填入输入框
         </button>
         {onRenderOffline ? (
@@ -319,6 +371,14 @@ export function TimeRangeBuilder({
             直接离线生成方案
           </button>
         ) : null}
+        <button
+          type="button"
+          onClick={addSegment}
+          className="ml-auto flex items-center gap-1 rounded-md border border-dashed border-[var(--morf-border-strong)] px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:border-[var(--morf-accent)]/60 hover:bg-[var(--morf-accent-soft)]/50 hover:text-[var(--morf-accent)]"
+        >
+          <Plus size={11} aria-hidden />
+          添加区间
+        </button>
       </div>
     </div>
   );
