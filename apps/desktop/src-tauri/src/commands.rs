@@ -148,6 +148,11 @@ pub fn queue_clear_finished(service: State<'_, MorfService>) -> IpcResult<QueueS
 }
 
 #[tauri::command]
+pub fn queue_clear_succeeded(service: State<'_, MorfService>) -> IpcResult<QueueSnapshot> {
+    service.clear_succeeded()
+}
+
+#[tauri::command]
 pub fn queue_snapshot(service: State<'_, MorfService>) -> IpcResult<QueueSnapshot> {
     IpcResult::ok(service.snapshot())
 }

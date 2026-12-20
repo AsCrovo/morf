@@ -286,6 +286,7 @@ export interface QueueJobRecord {
 export type OutputDirMode = 'same-dir-subfolder' | 'custom';
 export type ExecutionMode = 'confirm' | 'auto';
 export type ThemeMode = 'dark' | 'light' | 'system';
+export type OutputNamingMode = 'preset-default' | 'keep-original' | 'custom-suffix';
 
 export interface AppConfig {
   providers: ProviderConfig[];
@@ -303,6 +304,48 @@ export interface AppConfig {
   theme: ThemeMode;
   ffmpegPath: string;
   ffprobePath: string;
+  /** How final (non-intermediate) output files are named. */
+  outputNamingMode: OutputNamingMode;
+  /** Unified suffix used by `custom-suffix`. */
+  outputCustomSuffix: string;
+  /** Automatically clear succeeded jobs after completion. */
+  autoClearCompleted: boolean;
+  /** Replace the original file with the verified single-source output. */
+  replaceOriginal: boolean;
+}
+
+/** Safe defaults mirrored from the Rust `AppConfig` defaults. */
+export const DEFAULT_OUTPUT_NAMING_MODE: OutputNamingMode = 'preset-default';
+export const DEFAULT_OUTPUT_CUSTOM_SUFFIX = '_morf';
+export const DEFAULT_AUTO_CLEAR_COMPLETED = false;
+export const DEFAULT_REPLACE_ORIGINAL = false;
+
+/**
+ * Fill missing config fields with safe defaults so a legacy persisted config
+ * (or a partial mock in tests) never produces `undefined` in the renderer.
+ */
+export function withConfigDefaults(config: Partial<AppConfig>): AppConfig {
+  return {
+    providers: [],
+    activeProviderId: '',
+    outputDirMode: 'same-dir-subfolder',
+    outputSubfolder: 'morf-output',
+    customOutputDir: '',
+    conflictPolicy: 'rename',
+    concurrency: 1,
+    executionMode: 'confirm',
+    autoRepair: true,
+    maxRepairAttempts: 2,
+    useHardwareAccel: true,
+    theme: 'dark',
+    ffmpegPath: '',
+    ffprobePath: '',
+    ...config,
+    outputNamingMode: config.outputNamingMode ?? DEFAULT_OUTPUT_NAMING_MODE,
+    outputCustomSuffix: config.outputCustomSuffix ?? DEFAULT_OUTPUT_CUSTOM_SUFFIX,
+    autoClearCompleted: config.autoClearCompleted ?? DEFAULT_AUTO_CLEAR_COMPLETED,
+    replaceOriginal: config.replaceOriginal ?? DEFAULT_REPLACE_ORIGINAL,
+  };
 }
 
 /** Partial config update accepted by `settings_update`. */
@@ -585,6 +628,8 @@ export interface MorfApi {
     pause(): Promise<IpcResult<QueueSnapshot>>;
     resume(): Promise<IpcResult<QueueSnapshot>>;
     clearFinished(): Promise<IpcResult<QueueSnapshot>>;
+    /** Clear only `succeeded` jobs (used by `autoClearCompleted`). */
+    clearSucceeded(): Promise<IpcResult<QueueSnapshot>>;
     snapshot(): Promise<IpcResult<QueueSnapshot>>;
     /** Subscribe to live queue events. Returns an unsubscribe function. */
     onEvent(listener: (event: QueueEvent) => void): () => void;
@@ -662,6 +707,7 @@ export const MORF_COMMANDS = {
   queuePause: 'queue_pause',
   queueResume: 'queue_resume',
   queueClearFinished: 'queue_clear_finished',
+  queueClearSucceeded: 'queue_clear_succeeded',
   queueSnapshot: 'queue_snapshot',
 
   presetList: 'preset_list',

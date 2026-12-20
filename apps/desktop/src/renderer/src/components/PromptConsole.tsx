@@ -305,10 +305,9 @@ export function PromptConsole(): React.JSX.Element {
         ) : null}
       </div>
 
-      {/* Inline TimeRangeBuilder panel */}
+      {/* Inline TimeRangeBuilder panel (defaults to keep mode + 00:00:00 start) */}
       {rangeOpen ? (
         <TimeRangeBuilder
-          initialMode="remove"
           durationSec={durationSec}
           onFilled={() => setRangeOpen(false)}
           onClose={() => setRangeOpen(false)}

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::schema::{
-    AppConfig, AppConfigPatch, ConflictPolicy, ExecutionMode, OutputDirMode, ProviderConfig,
-    ProviderKind, ThemeMode,
+    AppConfig, AppConfigPatch, ConflictPolicy, ExecutionMode, OutputDirMode, OutputNamingMode,
+    ProviderConfig, ProviderKind, ThemeMode, DEFAULT_OUTPUT_CUSTOM_SUFFIX,
 };
 
 pub const CONFIG_FILE_NAME: &str = "config.json";
@@ -72,6 +72,10 @@ pub fn create_default_config() -> AppConfig {
         theme: ThemeMode::Dark,
         ffmpeg_path: String::new(),
         ffprobe_path: String::new(),
+        output_naming_mode: OutputNamingMode::PresetDefault,
+        output_custom_suffix: DEFAULT_OUTPUT_CUSTOM_SUFFIX.to_string(),
+        auto_clear_completed: false,
+        replace_original: false,
     }
 }
 
@@ -99,6 +103,11 @@ fn normalize_config(mut config: AppConfig) -> AppConfig {
     }
     config.concurrency = config.concurrency.clamp(1, 4);
     config.max_repair_attempts = config.max_repair_attempts.min(5);
+    // Empty custom suffix falls back to the default so the sanitized result
+    // can always be previewed in the renderer.
+    if config.output_custom_suffix.trim().is_empty() {
+        config.output_custom_suffix = DEFAULT_OUTPUT_CUSTOM_SUFFIX.to_string();
+    }
     // Sanitize provider fields.
     for provider in &mut config.providers {
         if provider.name.trim().is_empty() {
@@ -193,6 +202,18 @@ fn apply_patch(mut config: AppConfig, patch: &AppConfigPatch) -> AppConfig {
     }
     if let Some(value) = &patch.ffprobe_path {
         config.ffprobe_path = value.clone();
+    }
+    if let Some(value) = patch.output_naming_mode {
+        config.output_naming_mode = value;
+    }
+    if let Some(value) = &patch.output_custom_suffix {
+        config.output_custom_suffix = value.clone();
+    }
+    if let Some(value) = patch.auto_clear_completed {
+        config.auto_clear_completed = value;
+    }
+    if let Some(value) = patch.replace_original {
+        config.replace_original = value;
     }
     config
 }
@@ -454,6 +475,88 @@ mod tests {
             })
             .unwrap();
         assert_eq!(updated.active_provider_id, "openai-default");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_config_json_without_new_fields_uses_safe_defaults() {
+        let dir = temp_dir("legacy-json");
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = serde_json::json!({
+            "providers": default_provider_configs(),
+            "activeProviderId": "ollama-local",
+            "outputDirMode": "same-dir-subfolder",
+            "outputSubfolder": "morf-output",
+            "customOutputDir": "",
+            "conflictPolicy": "rename",
+            "concurrency": 1,
+            "executionMode": "confirm",
+            "autoRepair": true,
+            "maxRepairAttempts": 2,
+            "useHardwareAccel": true,
+            "theme": "dark",
+            "ffmpegPath": "",
+            "ffprobePath": ""
+        });
+        std::fs::write(dir.join(CONFIG_FILE_NAME), serde_json::to_string(&legacy).unwrap()).unwrap();
+        let store = ConfigStore::new(&dir);
+        let config = store.load();
+        assert_eq!(config.output_naming_mode, OutputNamingMode::PresetDefault);
+        assert_eq!(config.output_custom_suffix, "_morf");
+        assert!(!config.auto_clear_completed);
+        assert!(!config.replace_original);
+        // A corrupt-style backup must NOT have been produced: the file parsed cleanly.
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".bak"))
+            .collect();
+        assert!(backups.is_empty(), "legacy config must load without recovery backup: {backups:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_output_and_cleanup_fields_round_trip_through_patch_and_json() {
+        let dir = temp_dir("roundtrip");
+        let store = ConfigStore::new(&dir);
+        store.load();
+        let updated = store
+            .update(&AppConfigPatch {
+                output_naming_mode: Some(OutputNamingMode::CustomSuffix),
+                output_custom_suffix: Some("_final".to_string()),
+                auto_clear_completed: Some(true),
+                replace_original: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(updated.output_naming_mode, OutputNamingMode::CustomSuffix);
+        assert_eq!(updated.output_custom_suffix, "_final");
+        assert!(updated.auto_clear_completed);
+        assert!(updated.replace_original);
+
+        let raw = std::fs::read_to_string(dir.join(CONFIG_FILE_NAME)).unwrap();
+        let parsed: AppConfig = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.output_naming_mode, OutputNamingMode::CustomSuffix);
+        assert_eq!(parsed.output_custom_suffix, "_final");
+        assert!(parsed.auto_clear_completed);
+        assert!(parsed.replace_original);
+        let reloaded = ConfigStore::new(&dir).load();
+        assert_eq!(reloaded, parsed);
+
+        // Enum kebab-case wire values match the TypeScript union.
+        assert_eq!(
+            serde_json::to_value(OutputNamingMode::PresetDefault).unwrap(),
+            serde_json::json!("preset-default")
+        );
+        assert_eq!(
+            serde_json::to_value(OutputNamingMode::KeepOriginal).unwrap(),
+            serde_json::json!("keep-original")
+        );
+        assert_eq!(
+            serde_json::to_value(OutputNamingMode::CustomSuffix).unwrap(),
+            serde_json::json!("custom-suffix")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

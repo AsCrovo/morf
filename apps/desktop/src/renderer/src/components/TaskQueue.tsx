@@ -110,6 +110,8 @@ export function TaskQueue(): React.JSX.Element {
   const activeCount = useMorfStore((state) => state.queue.activeCount);
   const selectedJobId = useMorfStore((state) => state.queue.selectedJobId);
   const maxRepairAttempts = useMorfStore((state) => state.settings.config?.maxRepairAttempts ?? 2);
+  const autoClearCompleted = useMorfStore((state) => state.settings.config?.autoClearCompleted ?? false);
+  const updateSettings = useMorfStore((state) => state.updateSettings);
   const selectJob = useMorfStore((state) => state.selectJob);
   const openLogs = useMorfStore((state) => state.openLogs);
   const cancelJob = useMorfStore((state) => state.cancelJob);
@@ -203,6 +205,27 @@ export function TaskQueue(): React.JSX.Element {
           >
             <Trash2 size={12} aria-hidden />
             <span>清理已完成</span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoClearCompleted}
+            onClick={() => void updateSettings({ autoClearCompleted: !autoClearCompleted })}
+            className={`flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+              autoClearCompleted
+                ? 'border-[var(--morf-accent)]/40 bg-[var(--morf-accent-soft)] text-[var(--morf-accent)]'
+                : 'border-transparent text-[var(--morf-text-muted)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text-secondary)]'
+            }`}
+            title="任务完成后自动清理已完成项（仅清除「已完成」任务，失败/取消/进行中的任务保留）"
+            data-testid="queue-auto-clear-toggle"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                autoClearCompleted ? 'bg-[var(--morf-accent)]' : 'bg-[var(--morf-text-muted)]/50'
+              }`}
+              aria-hidden
+            />
+            <span>完成后自动清理</span>
           </button>
         </div>
       </div>

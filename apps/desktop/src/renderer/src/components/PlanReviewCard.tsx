@@ -10,15 +10,28 @@ import {
   LoaderCircle,
   Pencil,
   Play,
+  Replace,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
-import type { JobSpec, MediaProbeSummary, PresetTemplate } from '../../../shared/channels';
+import type {
+  JobSpec,
+  MediaProbeSummary,
+  OutputNamingMode,
+  PresetTemplate,
+} from '../../../shared/channels';
 
 import { RISK_LABEL, RISK_TONE, formatArgvPreview, parseArgvLine } from '../lib/format';
+import {
+  OUTPUT_NAMING_LABEL,
+  OUTPUT_NAMING_OPTIONS,
+  planJobSourceIndices,
+  previewOutputFileName,
+  sanitizeOutputSuffix,
+} from '../lib/naming';
 import { useMorfStore } from '../store/useMorfStore';
 
 function resolveInputNames(job: JobSpec, files: MediaProbeSummary[]): string {
@@ -49,10 +62,18 @@ function JobRow({
   job,
   index,
   files,
+  namingMode,
+  customSuffix,
+  replaceOriginal,
+  sourceIndices,
 }: {
   job: JobSpec;
   index: number;
   files: MediaProbeSummary[];
+  namingMode: OutputNamingMode;
+  customSuffix: string;
+  replaceOriginal: boolean;
+  sourceIndices: number[];
 }): React.JSX.Element {
   const editingJobId = useMorfStore((state) => state.prompt.editingCommandJobId);
   const draftArgv = useMorfStore((state) => state.prompt.draftArgv);
@@ -73,6 +94,29 @@ function JobRow({
   const inputTitle = resolveDependencyTitle(job, files);
   const isChained = job.inputIndices.length === 0 && (job.dependsOn?.length ?? 0) > 0;
   const isIntermediate = job.intermediate === true;
+  const distinctSourcePaths = new Set(
+    sourceIndices
+      .map((idx) => files[idx]?.path.toLowerCase())
+      .filter((path): path is string => typeof path === 'string' && path.length > 0),
+  );
+  const singleSource =
+    !isIntermediate && sourceIndices.length > 0 && distinctSourcePaths.size === 1;
+  const previewName = isIntermediate
+    ? job.outputFileName
+    : previewOutputFileName(job, files, namingMode, customSuffix, sourceIndices);
+  const replaced = replaceOriginal && singleSource;
+  const replacedTarget = replaced
+    ? (() => {
+        const original = files[sourceIndices[0] ?? -1];
+        if (!original) return '原文件';
+        const origName = original.fileName;
+        const dot = origName.lastIndexOf('.');
+        const stem = dot > 0 ? origName.slice(0, dot) : origName;
+        const origExt = dot > 0 ? origName.slice(dot + 1) : '';
+        const ext = (job.outputExt || origExt).replace(/^\./, '');
+        return ext.toLowerCase() === origExt.toLowerCase() ? origName : `${stem}.${ext}`;
+      })()
+    : null;
 
   const onCopyArgv = async (): Promise<void> => {
     try {
@@ -137,10 +181,25 @@ function JobRow({
               className={`truncate ${
                 isIntermediate ? 'text-[var(--morf-text-secondary)]' : 'font-semibold text-[var(--morf-accent)]'
               }`}
-              title={job.outputFileName}
+              title={replaced ? `替换原文件后保留原路径（按原扩展名）` : previewName}
             >
-              {job.outputFileName}
+              {replaced ? (replacedTarget ?? '替换原文件') : previewName}
             </span>
+            {replaced ? (
+              <span
+                className="rounded border border-[var(--morf-warning)]/45 bg-[var(--morf-warning)]/12 px-1.5 py-0.2 text-[10px] font-semibold text-[var(--morf-warning)]"
+                title="替换原文件优先于输出命名规则与统一后缀"
+              >
+                替换原文件
+              </span>
+            ) : !isIntermediate && previewName !== job.outputFileName ? (
+              <span
+                className="rounded border border-[var(--morf-accent)]/30 bg-[var(--morf-accent-soft)] px-1.5 py-0.2 text-[10px] font-medium text-[var(--morf-accent)]"
+                title={`方案默认文件名：${job.outputFileName}`}
+              >
+                命名规则生效
+              </span>
+            ) : null}
           </div>
 
           {job.explanation ? (
@@ -253,6 +312,12 @@ export function PlanReviewCard(): React.JSX.Element | null {
   const enqueuePlan = useMorfStore((state) => state.enqueuePlan);
   const clearPlan = useMorfStore((state) => state.clearPlan);
   const openPresetEditor = useMorfStore((state) => state.openPresetEditor);
+  const config = useMorfStore((state) => state.settings.config);
+  const updateSettings = useMorfStore((state) => state.updateSettings);
+  const [suffixDraft, setSuffixDraft] = useState<string>(config?.outputCustomSuffix ?? '_morf');
+  useEffect(() => {
+    setSuffixDraft(config?.outputCustomSuffix ?? '_morf');
+  }, [config?.outputCustomSuffix]);
 
   if (isPlanning && !plan) {
     return (
@@ -267,6 +332,22 @@ export function PlanReviewCard(): React.JSX.Element | null {
   const firstJob = plan.jobs[0];
   // Prefer the final (non-intermediate) job when saving a preset.
   const presetSourceJob = plan.jobs.find((job) => !job.intermediate) ?? firstJob;
+  const namingMode = config?.outputNamingMode ?? 'preset-default';
+  const customSuffix = config?.outputCustomSuffix ?? '_morf';
+  const replaceOriginal = config?.replaceOriginal ?? false;
+  const sourceIndexMap = planJobSourceIndices(plan.jobs);
+  const singleSourceFinalJob = plan.jobs.some(
+    (job) => {
+      if (job.intermediate) return false;
+      const indices = sourceIndexMap[job.id] ?? [];
+      const distinct = new Set(
+        indices
+          .map((idx) => files[idx]?.path.toLowerCase())
+          .filter((path): path is string => typeof path === 'string' && path.length > 0),
+      );
+      return indices.length > 0 && distinct.size === 1;
+    },
+  );
 
   const onOpenSavePresetEditor = (): void => {
     if (!presetSourceJob) return;
@@ -340,7 +421,16 @@ export function PlanReviewCard(): React.JSX.Element | null {
 
         <ul className="space-y-1">
           {plan.jobs.map((job, index) => (
-            <JobRow key={job.id} job={job} index={index} files={files} />
+            <JobRow
+              key={job.id}
+              job={job}
+              index={index}
+              files={files}
+              namingMode={namingMode}
+              customSuffix={customSuffix}
+              replaceOriginal={replaceOriginal}
+              sourceIndices={sourceIndexMap[job.id] ?? job.inputIndices}
+            />
           ))}
         </ul>
       </div>
@@ -365,6 +455,63 @@ export function PlanReviewCard(): React.JSX.Element | null {
             <option value="skip">跳过已存在</option>
           </select>
         </label>
+
+        <label className="flex items-center gap-1.5 text-[11px] text-[var(--morf-text-muted)]">
+          <span>命名</span>
+          <select
+            value={namingMode}
+            onChange={(event) =>
+              void updateSettings({ outputNamingMode: event.target.value as OutputNamingMode })
+            }
+            className="rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 text-[11px] text-[var(--morf-text)]"
+            data-testid="plan-naming-mode"
+          >
+            {OUTPUT_NAMING_OPTIONS.map((mode) => (
+              <option key={mode} value={mode}>
+                {OUTPUT_NAMING_LABEL[mode]}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {namingMode === 'custom-suffix' ? (
+          <label className="flex items-center gap-1.5 text-[11px] text-[var(--morf-text-muted)]">
+            <span>后缀</span>
+            <input
+              type="text"
+              value={suffixDraft}
+              onChange={(event) => setSuffixDraft(event.target.value)}
+              onBlur={() => {
+                const cleaned = sanitizeOutputSuffix(suffixDraft);
+                if (cleaned !== config?.outputCustomSuffix) {
+                  void updateSettings({ outputCustomSuffix: cleaned });
+                }
+                setSuffixDraft(cleaned);
+              }}
+              placeholder="_morf"
+              aria-label="统一输出后缀"
+              className="w-24 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2 py-1 font-mono text-[11px] text-[var(--morf-text)]"
+              data-testid="plan-custom-suffix"
+            />
+          </label>
+        ) : null}
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={replaceOriginal}
+          onClick={() => void updateSettings({ replaceOriginal: !replaceOriginal })}
+          className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+            replaceOriginal
+              ? 'border-[var(--morf-warning)]/50 bg-[var(--morf-warning)]/12 text-[var(--morf-warning)]'
+              : 'border-[var(--morf-border)] bg-[var(--morf-surface)] text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
+          }`}
+          title="处理成功并经 FFprobe 校验通过后替换原文件；仅对单文件任务生效，多文件合并任务不替换"
+          data-testid="plan-replace-original"
+        >
+          <Replace size={11} aria-hidden />
+          <span>替换原文件</span>
+        </button>
 
         <div className="ml-auto flex items-center gap-2">
           {presetSourceJob ? (
@@ -391,6 +538,21 @@ export function PlanReviewCard(): React.JSX.Element | null {
           </button>
         </div>
       </div>
+
+      {replaceOriginal ? (
+        <div
+          className="flex shrink-0 items-start gap-1.5 border-t border-[var(--morf-warning)]/30 bg-[var(--morf-warning)]/8 px-3 py-1.5 text-[10.5px] leading-relaxed text-[var(--morf-warning)]"
+          data-testid="plan-replace-original-hint"
+        >
+          <ShieldCheck size={12} className="mt-0.5 shrink-0" aria-hidden />
+          <span>
+            处理成功并经 FFprobe 校验通过后替换原文件；仅对单文件任务生效，多文件合并任务不替换。替换原文件优先于输出文件命名规则与统一后缀。
+            {!singleSourceFinalJob && plan.mode === 'merge_all'
+              ? ' 当前方案为多文件合并，将保持常规输出。'
+              : ''}
+          </span>
+        </div>
+      ) : null}
     </section>
   );
 }

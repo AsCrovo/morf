@@ -14,8 +14,10 @@ import type {
   SettingsView,
   ThemeMode,
 } from '../../../shared/channels';
+import { withConfigDefaults } from '../../../shared/channels';
 import { getMorfApi } from '../bridge/tauri-api';
 import { renderPromptTemplate } from '../lib/format';
+import { isActiveQueueState, shouldScheduleAutoClear } from '../lib/queue-auto-clear';
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -156,6 +158,7 @@ export interface MorfStoreState {
   pauseQueue: () => Promise<void>;
   resumeQueue: () => Promise<void>;
   clearFinishedJobs: () => Promise<void>;
+  clearSucceededJobs: () => Promise<void>;
   selectJob: (jobId: string | null) => void;
   repairJob: (jobId: string) => Promise<void>;
 
@@ -200,6 +203,30 @@ let noticeSequence = 0;
 let queueUnsubscribe: (() => void) | null = null;
 let snapshotUnsubscribe: (() => void) | null = null;
 let downloadProgressUnsubscribe: (() => void) | null = null;
+let autoClearTimer: number | null = null;
+/** Brief delay so the user sees completion + output filename before rows vanish. */
+const AUTO_CLEAR_DELAY_MS = 1500;
+
+/**
+ * Schedule a debounced auto-clear of `succeeded` jobs. Only succeeded jobs are
+ * ever removed; failed / canceled / active jobs remain inspectable and
+ * retryable. Succeeded jobs still serving as a dependency for a running/failed
+ * chain job are preserved by the backend `clear_succeeded` implementation.
+ */
+function scheduleAutoClear(): void {
+  if (typeof window === 'undefined' || !window.morf) return;
+  if (autoClearTimer !== null) {
+    window.clearTimeout(autoClearTimer);
+  }
+  autoClearTimer = window.setTimeout(() => {
+    autoClearTimer = null;
+    const state = useMorfStore.getState();
+    if (!state.settings.config?.autoClearCompleted) return;
+    const hasSucceeded = state.queue.jobs.some((job) => job.state === 'succeeded');
+    if (!hasSucceeded) return;
+    void state.clearSucceededJobs();
+  }, AUTO_CLEAR_DELAY_MS);
+}
 
 function api(): Window['morf'] {
   if (typeof window === 'undefined') {
@@ -798,6 +825,24 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     set((s) => ({ queue: { ...s.queue, selectedJobId: null }, ui: { ...s.ui, logsJobId: null } }));
   },
 
+  clearSucceededJobs: async () => {
+    if (typeof window === 'undefined' || !window.morf) return;
+    const result = await api().queue.clearSucceeded();
+    if (!result.ok) {
+      get().pushNotice('warning', result.error.message);
+      return;
+    }
+    get().handleQueueSnapshot(result.data.jobs, result.data.paused, result.data.activeCount);
+    set((s) => {
+      const selectedStillExists =
+        s.queue.selectedJobId === null ||
+        result.data.jobs.some((job) => job.id === s.queue.selectedJobId);
+      return {
+        queue: { ...s.queue, selectedJobId: selectedStillExists ? s.queue.selectedJobId : null },
+      };
+    });
+  },
+
   selectJob: (jobId: string | null) => {
     set((s) => ({ queue: { ...s.queue, selectedJobId: jobId } }));
   },
@@ -822,6 +867,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
   },
 
   handleQueueEvent: (event: QueueEvent) => {
+    let completed: { id: string; outputName: string; intermediate: boolean } | null = null;
     set((state) => {
       const logs = state.queue.logs[event.jobId] ?? [];
       const nextLogs = [...logs];
@@ -859,6 +905,15 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         }
         return next;
       });
+      if (event.type === 'state' && event.state === 'succeeded') {
+        const target = jobs.find((record) => record.id === event.jobId);
+        if (target) {
+          const outputName = target.outputPath
+            ? (target.outputPath.replace(/\\/g, '/').split('/').pop() ?? target.outputPath)
+            : target.job.outputFileName;
+          completed = { id: target.id, outputName, intermediate: target.job.intermediate === true };
+        }
+      }
       return {
         queue: {
           ...state.queue,
@@ -867,6 +922,23 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         },
       };
     });
+    if (completed) {
+      const done = completed as { id: string; outputName: string; intermediate: boolean };
+      // Subtle success confirmation with the output filename (final jobs only;
+      // intermediate chain segments are temp files and stay quiet).
+      if (!done.intermediate) {
+        get().pushNotice('success', `任务完成：${done.outputName}`);
+      }
+      const state = get();
+      if (state.settings.config?.autoClearCompleted) {
+        const hasActiveJobs = state.queue.jobs.some((job) => isActiveQueueState(job.state));
+        // Trigger once a final job or the whole chain has finished cleanly;
+        // `clear_succeeded` never removes jobs a pending dependent still needs.
+        if (shouldScheduleAutoClear({ enabled: true, intermediate: done.intermediate, hasActiveJobs })) {
+          scheduleAutoClear();
+        }
+      }
+    }
   },
 
   handleQueueSnapshot: (jobs: QueueJobRecord[], paused: boolean, activeCount: number) => {
@@ -1182,16 +1254,17 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         return;
       }
       const view: SettingsView = result.data;
+      const config = withConfigDefaults(view.config);
       set((s) => ({
         settings: {
           ...s.settings,
           loaded: true,
-          config: view.config,
+          config,
           apiKeys: view.apiKeys,
           safeStorageAvailable: view.safeStorageAvailable,
           error: null,
         },
-        ui: { ...s.ui, theme: view.config.theme },
+        ui: { ...s.ui, theme: config.theme },
       }));
       if (get().settings.loaded) get().applyTheme();
     } catch (error) {
@@ -1210,17 +1283,18 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         return;
       }
       const view = result.data;
+      const config = withConfigDefaults(view.config);
       set((s) => ({
         settings: {
           ...s.settings,
           saving: false,
           loaded: true,
-          config: view.config,
+          config,
           apiKeys: view.apiKeys,
           safeStorageAvailable: view.safeStorageAvailable,
           error: null,
         },
-        ui: { ...s.ui, theme: view.config.theme },
+        ui: { ...s.ui, theme: config.theme },
       }));
       get().applyTheme();
     } catch (error) {

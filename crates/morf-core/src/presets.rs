@@ -156,8 +156,8 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
             output_suffix: Some("_edited".to_string()),
             argv_template: vec![],
             parameters: vec![
-                param_string("start", "开始时间", "00:00:10"),
-                param_string("end", "结束时间", "00:00:20"),
+                param_string("start", "开始时间", "00:00:00"),
+                param_string("end", "结束时间", "00:00:10"),
             ],
             kind: Some(PresetKind::Prompt),
             prompt_template: Some("把 {{start}}-{{end}} 的部分删去，其余部分拼接起来，优先不重编码无损导出".to_string()),
@@ -751,8 +751,8 @@ mod tests {
         assert!(remove.argv_template.is_empty());
         let keys: Vec<&str> = remove.parameters.iter().map(|p| p.key.as_str()).collect();
         assert_eq!(keys, vec!["start", "end"]);
-        assert_eq!(remove.parameters[0].default_value, serde_json::json!("00:00:10"));
-        assert_eq!(remove.parameters[1].default_value, serde_json::json!("00:00:20"));
+        assert_eq!(remove.parameters[0].default_value, serde_json::json!("00:00:00"));
+        assert_eq!(remove.parameters[1].default_value, serde_json::json!("00:00:10"));
 
         let keep = presets.iter().find(|p| p.id == "lossless-trim").unwrap();
         assert_eq!(keep.name, "保留指定区间（无损裁剪）");
@@ -781,7 +781,7 @@ mod tests {
         let default_prompt = render_preset_prompt(&remove, &BTreeMap::new()).unwrap();
         assert_eq!(
             default_prompt,
-            "把 00:00:10-00:00:20 的部分删去，其余部分拼接起来，优先不重编码无损导出"
+            "把 00:00:00-00:00:10 的部分删去，其余部分拼接起来，优先不重编码无损导出"
         );
         // Command presets have no prompt and prompt presets cannot render argv.
         let keep = builtin_presets().into_iter().find(|p| p.id == "lossless-trim").unwrap();

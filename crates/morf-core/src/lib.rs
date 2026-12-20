@@ -6,10 +6,12 @@
 //! matches the TypeScript definitions in `apps/desktop/src/shared/channels.ts`
 //! byte for byte.
 
+pub mod atomic_replace;
 pub mod config_store;
 pub mod env;
 pub mod guard;
 pub mod media_scanner;
+pub mod naming;
 pub mod planner;
 pub mod preset_store;
 pub mod presets;

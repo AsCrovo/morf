@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react';
 import { formatSecondsToHms, parseHmsToSeconds } from '../lib/format';
 import {
   buildTimeRangePrompt,
+  defaultTimeRangeSegment,
+  DEFAULT_TIME_RANGE_MODE,
   segmentEndSeconds,
   segmentEndText,
   segmentFromSeconds,
@@ -28,10 +30,6 @@ export interface TimeRangeBuilderProps {
   onFilled?: () => void;
   /** Optional close handler when rendered as an inline panel inside PromptConsole. */
   onClose?: () => void;
-}
-
-function emptySegment(): TimeRangeSegment {
-  return { startH: 0, startM: 0, startS: 10, endH: 0, endM: 1, endS: 0 };
 }
 
 interface HmsFieldProps {
@@ -116,7 +114,7 @@ function HmsField({ label, hours, minutes, seconds, onChange, testId }: HmsField
 }
 
 export function TimeRangeBuilder({
-  initialMode = 'keep',
+  initialMode = DEFAULT_TIME_RANGE_MODE,
   durationSec = null,
   onRenderOffline,
   onFilled,
@@ -127,7 +125,7 @@ export function TimeRangeBuilder({
   const pushNotice = useMorfStore((state) => state.pushNotice);
 
   const [mode, setMode] = useState<TimeRangeMode>(initialMode);
-  const [segments, setSegments] = useState<TimeRangeSegment[]>([emptySegment()]);
+  const [segments, setSegments] = useState<TimeRangeSegment[]>(() => [defaultTimeRangeSegment(durationSec)]);
 
   const validationError = useMemo(() => validateTimeRangeSegments(segments), [segments]);
   const prompt = useMemo(() => buildTimeRangePrompt(mode, segments), [mode, segments]);
@@ -139,7 +137,7 @@ export function TimeRangeBuilder({
 
   const addSegment = (): void => {
     setSegments((prev) => {
-      const last = prev[prev.length - 1] ?? emptySegment();
+      const last = prev[prev.length - 1] ?? defaultTimeRangeSegment(durationSec);
       const lastEnd = segmentEndSeconds(last);
       const nextStart = Math.min(lastEnd + 60, 99 * 3600 + 59 * 60 + 59);
       const nextEnd = Math.max(nextStart + 60, nextStart + 60);

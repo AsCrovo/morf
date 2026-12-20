@@ -54,6 +54,7 @@ pub fn run() {
             commands::queue_pause,
             commands::queue_resume,
             commands::queue_clear_finished,
+            commands::queue_clear_succeeded,
             commands::queue_snapshot,
             commands::preset_list,
             commands::preset_builtin_ids,

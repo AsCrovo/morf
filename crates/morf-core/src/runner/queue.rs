@@ -4,7 +4,7 @@
 //! outputs referenced through `{{JOB_<id>_OUTPUT}}` / `{{CONCAT_LIST:...}}`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -16,14 +16,16 @@ use crate::guard::{
     cleanup_manifests, effective_dependencies, validate_and_resolve_job_with_upstreams,
     validate_job_spec, GuardOptions, GuardedJob, DEPENDENCY_FAILED_MESSAGE,
 };
+use crate::atomic_replace;
+use crate::naming;
 use crate::planner::LlmClient;
 use crate::probe::{detect_hardware_capabilities, probe_media};
 use crate::repair::{clean_stderr, propose_repair, ProposeRepairContext};
 use crate::runner::process::{run_ffmpeg_process, CancelSignal, RunFfmpegOptions};
 use crate::runner::verify::verify_output_media;
 use crate::schema::{
-    ConflictPolicy, HardwareCapabilityReport, JobSpec, MediaProbeSummary, QueueEvent,
-    QueueJobRecord, QueueJobState, RiskLevel,
+    ConflictPolicy, HardwareCapabilityReport, JobSpec, MediaProbeSummary, OutputNamingMode,
+    QueueEvent, QueueJobRecord, QueueJobState, RiskLevel,
 };
 
 pub const DEFAULT_MAX_REPAIR_ATTEMPTS: u32 = 2;
@@ -146,6 +148,12 @@ pub struct JobQueueOptions {
     pub verifier: Option<Arc<dyn OutputVerifier>>,
     /// Executor hook: defaults to the real FFmpeg process runner.
     pub executor: Option<Arc<dyn JobExecutor>>,
+    /// Output naming rule applied to final (non-intermediate) jobs.
+    pub output_naming_mode: OutputNamingMode,
+    /// Unified suffix for `OutputNamingMode::CustomSuffix`.
+    pub output_custom_suffix: String,
+    /// Replace the original single-source file with the verified output.
+    pub replace_original: bool,
 }
 
 /// Abstract output verification (real `ffprobe` by default).
@@ -168,6 +176,9 @@ impl JobQueueOptions {
             kill_grace_ms: 2_000,
             verifier: None,
             executor: None,
+            output_naming_mode: OutputNamingMode::PresetDefault,
+            output_custom_suffix: crate::schema::DEFAULT_OUTPUT_CUSTOM_SUFFIX.to_string(),
+            replace_original: false,
         }
     }
 }
@@ -640,7 +651,7 @@ impl JobQueue {
     }
 
     async fn run_job(&self, job_id: &str) {
-        let (record, options, upstream_outputs) = {
+        let (record, options, upstream_outputs, source_indices) = {
             let Ok(guard) = self.inner.lock() else {
                 return;
             };
@@ -656,7 +667,8 @@ impl JobQueue {
                         .map(|path| (dep.clone(), path.clone()))
                 })
                 .collect();
-            (record, guard.options.clone(), upstream)
+            let source_indices = transitive_source_indices(&guard.jobs, &record.job);
+            (record, guard.options.clone(), upstream, source_indices)
         };
         if self.is_cancel_requested(job_id) {
             self.transition(job_id, QueueJobState::Canceled);
@@ -667,10 +679,76 @@ impl JobQueue {
             conflict_policy: options.conflict_policy,
             allow_network_protocols: options.allow_network_protocols,
         };
+
+        // Root original source files this job (transitively) operates on.
+        let source_paths: Vec<(usize, String)> = source_indices
+            .iter()
+            .filter_map(|index| {
+                record
+                    .input_paths
+                    .get(*index)
+                    .map(|path| (*index, path.clone()))
+            })
+            .collect();
+        let single_source = !record.job.intermediate
+            && !source_paths.is_empty()
+            && naming::is_single_source(&source_paths);
+        let original_source: Option<PathBuf> = if single_source {
+            source_paths
+                .first()
+                .map(|(_, path)| PathBuf::from(path.as_str()))
+        } else {
+            None
+        };
+        let replace_eligible = !record.job.intermediate && options.replace_original && single_source;
+
+        // Build the job the runner will actually execute. Replacement takes
+        // precedence over output naming: the staging file lives next to the
+        // original file and the final swap resolves from the planned extension.
+        let mut effective_job = record.job.clone();
+        let mut replace_original_path: Option<PathBuf> = None;
+        let guard_dir: PathBuf;
+        if replace_eligible {
+            if let Some(original) = original_source.as_ref() {
+                let planned_ext = effective_job.output_ext.clone();
+                let staging = atomic_replace::staging_path_for(original, &planned_ext);
+                if let Some(file_name) = staging.file_name() {
+                    effective_job.output_file_name = file_name.to_string_lossy().into_owned();
+                }
+                guard_dir = original
+                    .parent()
+                    .map(|parent| parent.to_path_buf())
+                    .unwrap_or_else(|| PathBuf::from(&record.output_dir));
+                replace_original_path = Some(original.clone());
+            } else {
+                guard_dir = PathBuf::from(&record.output_dir);
+            }
+        } else {
+            guard_dir = PathBuf::from(&record.output_dir);
+            if options.replace_original && !record.job.intermediate {
+                self.emit(QueueEvent::log_message(
+                    job_id,
+                    format!(
+                        "任务「{}」涉及多个源文件，已跳过替换原文件，输出到常规输出文件。",
+                        record.job.title
+                    ),
+                ));
+            }
+            effective_job = naming::apply_output_naming(
+                &record.job,
+                &source_paths,
+                Path::new(&record.output_dir),
+                options.output_naming_mode,
+                &options.output_custom_suffix,
+                false,
+                &forbidden_output_paths(&record.input_paths, &upstream_outputs),
+            );
+        }
+
         let guarded = match validate_and_resolve_job_with_upstreams(
-            &record.job,
+            &effective_job,
             &record.input_paths,
-            Path::new(&record.output_dir),
+            &guard_dir,
             &guard_options,
             &upstream_outputs,
         )
@@ -685,6 +763,15 @@ impl JobQueue {
                 self.fail(job_id, error.message);
                 return;
             }
+        };
+
+        // Track the staging path so any error/cancel path cleans it up. On a
+        // replaced job the guarded output path IS the staging path (same dir as
+        // the original, hidden `.morf-staging-<uuid>` name).
+        let replace_staging: Option<PathBuf> = if replace_original_path.is_some() {
+            Some(PathBuf::from(guarded.output_path.as_str()))
+        } else {
+            None
         };
 
         {
@@ -744,15 +831,53 @@ impl JobQueue {
                     break;
                 }
                 if verification.valid {
-                    if let Some(summary) = verification.summary.clone() {
+                    if let Some(mut summary) = verification.summary.clone() {
+                        let mut recorded_path = guarded.output_path.clone();
+                        if let (Some(original), Some(staging)) = (
+                            replace_original_path.as_ref(),
+                            replace_staging.as_ref(),
+                        ) {
+                            let planned_ext = effective_job.output_ext.clone();
+                            let final_target =
+                                atomic_replace::resolve_final_target(original, &planned_ext);
+                            match atomic_replace::commit_replace(
+                                original,
+                                staging,
+                                &final_target,
+                            ) {
+                                Ok(outcome) => {
+                                    recorded_path =
+                                        outcome.final_path.to_string_lossy().into_owned();
+                                    summary.output_path = recorded_path.clone();
+                                    self.emit(QueueEvent::log_message(
+                                        job_id,
+                                        format!(
+                                            "已通过 FFprobe 校验并安全替换原文件：{}",
+                                            recorded_path
+                                        ),
+                                    ));
+                                    if let Some(note) = outcome.note {
+                                        self.emit(QueueEvent::log_message(job_id, note));
+                                    }
+                                }
+                                Err(message) => {
+                                    self.set_error(job_id, &message);
+                                    self.emit(QueueEvent::error(job_id, message));
+                                    self.transition(job_id, QueueJobState::Failed);
+                                    finished = true;
+                                    break;
+                                }
+                            }
+                        }
                         if let Ok(mut guard) = self.inner.lock() {
                             if let Some(entry) = guard.jobs.get_mut(job_id) {
                                 entry.verification = Some(summary.clone());
                                 entry.error = None;
+                                entry.output_path = Some(recorded_path.clone());
                             }
                         }
                         self.emit(QueueEvent::verification(job_id, summary));
-                        self.record_output_and_cleanup(job_id, &guarded.output_path, true);
+                        self.record_output_and_cleanup(job_id, &recorded_path, true);
                         self.transition(job_id, QueueJobState::Succeeded);
                         finished = true;
                         break;
@@ -847,6 +972,11 @@ impl JobQueue {
         // outcome (success, failure or cancellation).
         cleanup_manifests(&all_manifests).await;
         cleanup_manifests(&guarded.manifest_paths).await;
+        // Any leftover replace-original staging file is removed on failure or
+        // cancellation (on success it was moved to the final target already).
+        if let Some(staging) = replace_staging.as_ref() {
+            atomic_replace::cleanup_staging(staging);
+        }
 
         if !finished {
             self.transition(job_id, QueueJobState::Failed);
@@ -1169,6 +1299,93 @@ impl JobQueue {
         self.notify.notify_waiters();
         Ok(())
     }
+
+    /// Remove only `succeeded` jobs from the queue, keeping `failed`,
+    /// `canceled`, `queued` and active jobs intact so errors and logs remain
+    /// inspectable. Succeeded jobs still referenced as a dependency by any
+    /// remaining non-succeeded job are kept so chained plans never lose
+    /// dependency tracking. Returns the number of removed jobs.
+    pub fn clear_succeeded(&self) -> Result<usize, String> {
+        let removed = {
+            let mut guard = self.inner.lock().map_err(|_| "queue lock poisoned".to_string())?;
+            let mut needed: HashSet<String> = HashSet::new();
+            for record in guard.jobs.values() {
+                if record.state == QueueJobState::Succeeded {
+                    continue;
+                }
+                for dep in effective_dependencies(&record.job) {
+                    needed.insert(dep);
+                }
+            }
+            let removable: Vec<String> = guard
+                .records
+                .iter()
+                .filter(|id| {
+                    guard
+                        .jobs
+                        .get(*id)
+                        .map(|record| {
+                            record.state == QueueJobState::Succeeded && !needed.contains(*id)
+                        })
+                        .unwrap_or(false)
+                })
+                .cloned()
+                .collect();
+            for id in &removable {
+                guard.jobs.remove(id);
+                guard.records.retain(|entry| entry != id);
+                guard.cancel_requested.remove(id);
+                guard.failed_due_to_dependency.remove(id);
+            }
+            removable.len()
+        };
+        if removed > 0 {
+            self.notify.notify_waiters();
+        }
+        Ok(removed)
+    }
+}
+
+/// Transitive root original input indices for `job` across `depends_on` /
+/// `{{JOB_*}}` / `{{CONCAT_LIST:...}}` references, resolved against the
+/// currently queued jobs.
+fn transitive_source_indices(
+    jobs: &HashMap<String, QueueJobRecord>,
+    job: &JobSpec,
+) -> Vec<usize> {
+    let mut indices = naming::job_input_indices(job);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut stack: Vec<String> = effective_dependencies(job);
+    while let Some(dep) = stack.pop() {
+        if !seen.insert(dep.clone()) {
+            continue;
+        }
+        let Some(upstream) = jobs.get(&dep) else {
+            continue;
+        };
+        for index in naming::job_input_indices(&upstream.job) {
+            if !indices.contains(&index) {
+                indices.push(index);
+            }
+        }
+        for next in effective_dependencies(&upstream.job) {
+            stack.push(next);
+        }
+    }
+    indices
+}
+
+/// Canonical paths the output must never collide with (original inputs plus
+/// upstream job outputs).
+fn forbidden_output_paths(
+    input_paths: &[String],
+    upstream_outputs: &BTreeMap<String, String>,
+) -> Vec<String> {
+    input_paths
+        .iter()
+        .chain(upstream_outputs.values())
+        .map(|path| crate::guard::canonical_for_compare(Path::new(path)))
+        .collect()
 }
 
 /// Seed a queue with a hardware report by probing `ffmpeg_path` once.
@@ -1649,5 +1866,528 @@ mod tests {
     #[test]
     fn plan_mode_enum_is_serializable() {
         assert_eq!(serde_json::to_string(&PlanMode::MergeAll).unwrap(), "\"merge_all\"");
+    }
+
+    /* ---------------------------------------------------------------------- */
+    /* Output naming & replace-original                                       */
+    /* ---------------------------------------------------------------------- */
+
+    fn enqueue_single_with_options(
+        queue: &JobQueue,
+        job: JobSpec,
+        input: &str,
+        output_dir: &str,
+    ) {
+        queue
+            .enqueue(QueuedJobInput {
+                job,
+                input_paths: vec![input.to_string()],
+                output_dir: output_dir.to_string(),
+                input_summaries: Vec::new(),
+            })
+            .unwrap();
+    }
+
+    fn single_copy_job(id: &str, title: &str, output_name: &str) -> JobSpec {
+        JobSpec::standalone(
+            id,
+            title,
+            vec![0],
+            output_name,
+            "mp4",
+            vec!["-i", "{{INPUT_0}}", "-c", "copy", "{{OUTPUT}}"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            RiskLevel::Safe,
+            "copy",
+        )
+    }
+
+    fn mock_queue(options: JobQueueOptions, executor: Arc<MockExecutor>) -> JobQueue {
+        let mut options = options;
+        options.executor = Some(executor);
+        options.verifier = Some(Arc::new(MockVerifier));
+        let queue = JobQueue::new(options);
+        let pump = queue.clone();
+        tokio::spawn(async move { pump.run_pump().await });
+        queue
+    }
+
+    fn empty_executor() -> Arc<MockExecutor> {
+        Arc::new(MockExecutor {
+            log: Mutex::new(Vec::new()),
+            failing: HashSet::new(),
+            delay_ms: 2,
+        })
+    }
+
+    #[tokio::test]
+    async fn keep_original_names_single_source_output_after_input_stem() {
+        let dir = temp_workdir("naming-keep");
+        let input = dir.join("clip.mp4");
+        std::fs::write(&input, b"source-bytes").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.output_naming_mode = OutputNamingMode::KeepOriginal;
+        let executor = empty_executor();
+        let queue = mock_queue(options, executor.clone());
+        enqueue_single_with_options(
+            &queue,
+            single_copy_job("j1", "copy", "clip_planned.mp4"),
+            &input.to_string_lossy(),
+            &out_dir.to_string_lossy(),
+        );
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        let record = queue.get_job("j1").unwrap();
+        assert_eq!(record.state, QueueJobState::Succeeded, "{:?}", record.error);
+        assert!(out_dir.join("clip.mp4").exists(), "keep-original must write clip.mp4");
+        assert!(!out_dir.join("clip_planned.mp4").exists());
+        let log = executor.log.lock().unwrap().clone();
+        assert_eq!(log.len(), 1);
+        assert!(log[0].argv.contains(&out_dir.join("clip.mp4").to_string_lossy().to_string()));
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn custom_suffix_names_single_source_output_with_sanitized_suffix() {
+        let dir = temp_workdir("naming-suffix");
+        let input = dir.join("clip.mp4");
+        std::fs::write(&input, b"source-bytes").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.output_naming_mode = OutputNamingMode::CustomSuffix;
+        options.output_custom_suffix = "_edited:v1".into();
+        let executor = empty_executor();
+        let queue = mock_queue(options, executor.clone());
+        enqueue_single_with_options(
+            &queue,
+            single_copy_job("j1", "copy", "clip_planned.mp4"),
+            &input.to_string_lossy(),
+            &out_dir.to_string_lossy(),
+        );
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        let record = queue.get_job("j1").unwrap();
+        assert_eq!(record.state, QueueJobState::Succeeded, "{:?}", record.error);
+        assert!(out_dir.join("clip_edited_v1.mp4").exists());
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn naming_never_alters_intermediate_jobs() {
+        let dir = temp_workdir("naming-intermediate");
+        let input = dir.join("DSOD-041.mp4");
+        std::fs::write(&input, b"source").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.concurrency = 2;
+        options.output_naming_mode = OutputNamingMode::KeepOriginal;
+        let executor = empty_executor();
+        let queue = mock_queue(options, executor.clone());
+        enqueue_plan(&queue, remove_range_jobs(), &input.to_string_lossy(), &out_dir.to_string_lossy());
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        assert_eq!(queue.get_job("concat").unwrap().state, QueueJobState::Succeeded);
+        // The final chained output is a single-source job → renamed to the source stem.
+        assert!(out_dir.join("DSOD-041.mp4").exists());
+        // Intermediates were never renamed; they ran with their planned temp names.
+        let log = executor.log.lock().unwrap().clone();
+        let seg0 = log.iter().find(|entry| entry.job_id == "seg_0").unwrap();
+        assert!(seg0.argv.iter().any(|arg| arg.ends_with("DSOD-041_part1.mp4")));
+        let seg1 = log.iter().find(|entry| entry.job_id == "seg_1").unwrap();
+        assert!(seg1.argv.iter().any(|arg| arg.ends_with("DSOD-041_part2.mp4")));
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn keep_original_disambiguates_when_output_dir_is_source_dir() {
+        let dir = temp_workdir("naming-collision");
+        let input = dir.join("clip.mp4");
+        std::fs::write(&input, b"original-source").unwrap();
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.output_naming_mode = OutputNamingMode::KeepOriginal;
+        let executor = empty_executor();
+        let queue = mock_queue(options, executor.clone());
+        enqueue_single_with_options(
+            &queue,
+            single_copy_job("j1", "copy", "clip_planned.mp4"),
+            &input.to_string_lossy(),
+            &dir.to_string_lossy(),
+        );
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        let record = queue.get_job("j1").unwrap();
+        assert_eq!(record.state, QueueJobState::Succeeded, "{:?}", record.error);
+        // Source file must be untouched; output is disambiguated as clip_1.mp4.
+        assert_eq!(std::fs::read(&input).unwrap(), b"original-source");
+        assert!(dir.join("clip_1.mp4").exists());
+        let log = executor.log.lock().unwrap().clone();
+        assert!(log[0].argv.iter().any(|arg| arg.ends_with("clip_1.mp4")));
+        assert_eq!(log[0].argv[1], input.to_string_lossy().to_string());
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn custom_suffix_appends_to_planned_name_for_multi_source_merge_job() {
+        let dir = temp_workdir("naming-multi");
+        let input_a = dir.join("a.mp4");
+        let subs = dir.join("subs.srt");
+        std::fs::write(&input_a, b"video").unwrap();
+        std::fs::write(&subs, b"subtitle").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let merge = JobSpec::standalone(
+            "merge",
+            "烧录字幕",
+            vec![0, 1],
+            "a_merged_subbed.mp4",
+            "mp4",
+            vec!["-i", "{{INPUT_0}}", "-i", "{{INPUT_1}}", "-c:v", "libx264", "{{OUTPUT}}"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            RiskLevel::Reencode,
+            "burn",
+        );
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.output_naming_mode = OutputNamingMode::CustomSuffix;
+        options.output_custom_suffix = "_final".into();
+        let executor = empty_executor();
+        let queue = mock_queue(options, executor.clone());
+        queue
+            .enqueue(QueuedJobInput {
+                job: merge,
+                input_paths: vec![input_a.to_string_lossy().into_owned(), subs.to_string_lossy().into_owned()],
+                output_dir: out_dir.to_string_lossy().into_owned(),
+                input_summaries: Vec::new(),
+            })
+            .unwrap();
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        let record = queue.get_job("merge").unwrap();
+        assert_eq!(record.state, QueueJobState::Succeeded, "{:?}", record.error);
+        assert!(out_dir.join("a_merged_subbed_final.mp4").exists());
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn replace_original_same_extension_swaps_verified_output_and_keeps_source_safe_on_failure() {
+        let dir = temp_workdir("replace-same-ext");
+        let input = dir.join("clip.mp4");
+        std::fs::write(&input, b"original-bytes").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.replace_original = true;
+        let executor = empty_executor();
+        let queue = mock_queue(options, executor.clone());
+        enqueue_single_with_options(
+            &queue,
+            single_copy_job("j1", "copy", "clip_planned.mp4"),
+            &input.to_string_lossy(),
+            &out_dir.to_string_lossy(),
+        );
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        let record = queue.get_job("j1").unwrap();
+        assert_eq!(record.state, QueueJobState::Succeeded, "{:?}", record.error);
+        // FFmpeg wrote to a hidden staging sibling, never in place.
+        let log = executor.log.lock().unwrap().clone();
+        let argv = &log[0].argv;
+        let output_arg = argv.iter().rev().find(|arg| !arg.starts_with('-')).cloned().unwrap();
+        assert!(output_arg.contains(".clip.morf-staging-"), "{output_arg}");
+        let input_text = input.to_string_lossy().into_owned();
+        assert_ne!(output_arg.as_str(), input_text.as_str());
+        // Verified staging output was swapped into the original path.
+        assert_eq!(std::fs::read(&input).unwrap(), b"mock-output-bytes");
+        assert_eq!(record.output_path.as_deref(), Some(input_text.as_str()));
+        // Staging/backup files are cleaned up.
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("morf-staging") || name.contains("morf-backup"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn replace_original_cross_extension_writes_new_container_next_to_original() {
+        let dir = temp_workdir("replace-cross-ext");
+        let input = dir.join("clip.mkv");
+        std::fs::write(&input, b"original-mkv").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let job = JobSpec::standalone(
+            "j1",
+            "转 MP4",
+            vec![0],
+            "clip_encoded.mp4",
+            "mp4",
+            vec!["-i", "{{INPUT_0}}", "-c:v", "libx264", "{{OUTPUT}}"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            RiskLevel::Reencode,
+            "transcode",
+        );
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.replace_original = true;
+        let executor = empty_executor();
+        let queue = mock_queue(options, executor.clone());
+        enqueue_single_with_options(
+            &queue,
+            job,
+            &input.to_string_lossy(),
+            &out_dir.to_string_lossy(),
+        );
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        let record = queue.get_job("j1").unwrap();
+        assert_eq!(record.state, QueueJobState::Succeeded, "{:?}", record.error);
+        assert!(dir.join("clip.mp4").exists());
+        assert!(!input.exists(), "old .mkv is replaced by the new .mp4 container");
+        let target_text = dir.join("clip.mp4").to_string_lossy().into_owned();
+        assert_eq!(record.output_path.as_deref(), Some(target_text.as_str()));
+        // Staging is in the same directory as the original (same volume).
+        let log = executor.log.lock().unwrap().clone();
+        let output_arg = log[0].argv.iter().rev().find(|arg| !arg.starts_with('-')).cloned().unwrap();
+        assert!(Path::new(&output_arg).parent() == Some(dir.as_path()), "{output_arg}");
+        assert!(output_arg.contains(".clip.morf-staging-"));
+        assert!(output_arg.ends_with(".mp4"));
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn replace_original_refuses_multi_source_merge_job_and_keeps_normal_output() {
+        let dir = temp_workdir("replace-multi");
+        let input_a = dir.join("a.mp4");
+        let input_b = dir.join("b.mp4");
+        std::fs::write(&input_a, b"video-a").unwrap();
+        std::fs::write(&input_b, b"video-b").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let merge = JobSpec::standalone(
+            "merge",
+            "合并",
+            vec![0, 1],
+            "merged.mp4",
+            "mp4",
+            vec!["-i", "{{INPUT_0}}", "-i", "{{INPUT_1}}", "-c", "copy", "{{OUTPUT}}"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            RiskLevel::Safe,
+            "merge",
+        );
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.replace_original = true;
+        let executor = empty_executor();
+        let queue = mock_queue(options, executor.clone());
+        queue
+            .enqueue(QueuedJobInput {
+                job: merge,
+                input_paths: vec![input_a.to_string_lossy().into_owned(), input_b.to_string_lossy().into_owned()],
+                output_dir: out_dir.to_string_lossy().into_owned(),
+                input_summaries: Vec::new(),
+            })
+            .unwrap();
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        let record = queue.get_job("merge").unwrap();
+        assert_eq!(record.state, QueueJobState::Succeeded, "{:?}", record.error);
+        // Both originals untouched, output written to the normal output dir.
+        assert_eq!(std::fs::read(&input_a).unwrap(), b"video-a");
+        assert_eq!(std::fs::read(&input_b).unwrap(), b"video-b");
+        assert!(out_dir.join("merged.mp4").exists());
+        let log = executor.log.lock().unwrap().clone();
+        let output_arg = log[0].argv.iter().rev().find(|arg| !arg.starts_with('-')).cloned().unwrap();
+        assert!(!output_arg.contains("morf-staging"));
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn replace_original_leaves_source_untouched_when_ffmpeg_fails_and_cleans_staging() {
+        let dir = temp_workdir("replace-fail");
+        let input = dir.join("clip.mp4");
+        std::fs::write(&input, b"original-bytes").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.replace_original = true;
+        let executor = Arc::new(MockExecutor {
+            log: Mutex::new(Vec::new()),
+            failing: HashSet::from(["j1".to_string()]),
+            delay_ms: 2,
+        });
+        let queue = mock_queue(options, executor.clone());
+        enqueue_single_with_options(
+            &queue,
+            single_copy_job("j1", "copy", "clip_planned.mp4"),
+            &input.to_string_lossy(),
+            &out_dir.to_string_lossy(),
+        );
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        let record = queue.get_job("j1").unwrap();
+        assert_eq!(record.state, QueueJobState::Failed);
+        assert_eq!(std::fs::read(&input).unwrap(), b"original-bytes");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("morf-staging") || name.contains("morf-backup"))
+            .collect();
+        assert!(leftovers.is_empty(), "staging/backup must be cleaned after failure: {leftovers:?}");
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn replace_original_chained_plan_uses_single_root_source() {
+        let dir = temp_workdir("replace-chain");
+        let input = dir.join("DSOD-041.mp4");
+        std::fs::write(&input, b"source").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.concurrency = 2;
+        options.replace_original = true;
+        let executor = empty_executor();
+        let queue = mock_queue(options, executor.clone());
+        enqueue_plan(&queue, remove_range_jobs(), &input.to_string_lossy(), &out_dir.to_string_lossy());
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        assert_eq!(queue.get_job("concat").unwrap().state, QueueJobState::Succeeded);
+        // The single root source was replaced with the verified concat output.
+        assert_eq!(std::fs::read(&input).unwrap(), b"mock-output-bytes");
+        // Intermediates still used their internal temp names and were cleaned.
+        assert!(!out_dir.join("DSOD-041_part1.mp4").exists());
+        assert!(!out_dir.join("DSOD-041_part2.mp4").exists());
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn clear_succeeded_keeps_failed_canceled_and_active_jobs() {
+        let dir = temp_workdir("clear-succeeded");
+        let input = dir.join("src.mp4");
+        std::fs::write(&input, b"source").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.concurrency = 1;
+        let executor = Arc::new(MockExecutor {
+            log: Mutex::new(Vec::new()),
+            failing: HashSet::from(["bad".to_string()]),
+            delay_ms: 2,
+        });
+        let queue = mock_queue(options, executor.clone());
+        for (id, name) in [("ok", "ok.mp4"), ("bad", "bad.mp4")] {
+            enqueue_single_with_options(
+                &queue,
+                single_copy_job(id, id, name),
+                &input.to_string_lossy(),
+                &out_dir.to_string_lossy(),
+            );
+        }
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        assert_eq!(queue.get_job("ok").unwrap().state, QueueJobState::Succeeded);
+        assert_eq!(queue.get_job("bad").unwrap().state, QueueJobState::Failed);
+        let removed = queue.clear_succeeded().unwrap();
+        assert_eq!(removed, 1);
+        assert!(queue.get_job("ok").is_none(), "succeeded job is cleared");
+        assert!(queue.get_job("bad").is_some(), "failed job is kept for inspection/retry");
+        assert_eq!(queue.list().len(), 1);
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn clear_succeeded_keeps_dependencies_still_needed_by_running_chain() {
+        let dir = temp_workdir("clear-chain");
+        let input = dir.join("src.mp4");
+        std::fs::write(&input, b"source").unwrap();
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+
+        let mut options = JobQueueOptions::new("ffmpeg", "ffprobe");
+        options.concurrency = 2;
+        // seg_1 fails → concat fails due to dependency, seg_0 succeeded but is
+        // still referenced by the failed concat; clearing only removes jobs
+        // that no remaining non-succeeded job depends on.
+        let executor = Arc::new(MockExecutor {
+            log: Mutex::new(Vec::new()),
+            failing: HashSet::from(["seg_1".to_string()]),
+            delay_ms: 3,
+        });
+        let queue = mock_queue(options, executor.clone());
+        enqueue_plan(&queue, remove_range_jobs(), &input.to_string_lossy(), &out_dir.to_string_lossy());
+        queue.notify.notify_waiters();
+        wait_until_terminal(&queue, 10_000).await;
+
+        assert_eq!(queue.get_job("seg_0").unwrap().state, QueueJobState::Succeeded);
+        assert_eq!(queue.get_job("seg_1").unwrap().state, QueueJobState::Failed);
+        assert_eq!(queue.get_job("concat").unwrap().state, QueueJobState::Failed);
+
+        let removed = queue.clear_succeeded().unwrap();
+        // seg_0 is still referenced by the failed (retryable) concat → kept.
+        assert_eq!(removed, 0);
+        assert!(queue.get_job("seg_0").is_some());
+        assert!(queue.get_job("concat").is_some());
+
+        queue.dispose();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

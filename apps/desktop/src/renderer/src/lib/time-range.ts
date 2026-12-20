@@ -2,6 +2,11 @@ import { formatHms } from './format';
 
 export type TimeRangeMode = 'keep' | 'remove';
 
+/** Default mode when opening the range builder without an explicit override. */
+export const DEFAULT_TIME_RANGE_MODE: TimeRangeMode = 'keep';
+/** Default end offset (seconds) of the first segment. */
+export const DEFAULT_TIME_RANGE_END_SECONDS = 10;
+
 export interface TimeRangeSegment {
   /** Hours 0..99 */
   startH: number;
@@ -78,4 +83,17 @@ export function segmentFromSeconds(startSec: number, endSec: number): TimeRangeS
     endM: clampInt((endSec % 3600) / 60, 59),
     endS: clampInt(endSec % 60, 59),
   };
+}
+
+/**
+ * Default first segment: starts at `00:00:00`, ends at `00:00:10` (clamped to
+ * the known media duration when it is shorter, always at least 1 second so the
+ * range stays valid).
+ */
+export function defaultTimeRangeSegment(durationSec?: number | null): TimeRangeSegment {
+  const upperBound =
+    durationSec !== null && durationSec !== undefined && Number.isFinite(durationSec) && durationSec > 0
+      ? Math.min(DEFAULT_TIME_RANGE_END_SECONDS, Math.max(1, Math.floor(durationSec)))
+      : DEFAULT_TIME_RANGE_END_SECONDS;
+  return segmentFromSeconds(0, upperBound);
 }

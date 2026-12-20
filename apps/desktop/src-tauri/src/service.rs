@@ -26,9 +26,9 @@ use morf_core::probe::{detect_hardware_capabilities, probe_media};
 use morf_core::runner::queue::{JobQueue, JobQueueOptions, QueuedJobInput};
 use morf_core::schema::{
     AppConfigPatch, BinaryDiscoveryResult, ConflictPolicy, ExecutionPlan, FfmpegDownloadProgress,
-    HardwareCapabilityReport, IpcResult, MediaProbeSummary, OutputDirMode, PresetKind,
-    PresetTemplate, ProviderKind, QueueEvent, QueueEventType, QueueJobRecord, QueueJobState,
-    RepairProposal, RiskLevel, SettingsView,
+    HardwareCapabilityReport, IpcResult, MediaProbeSummary, OutputDirMode, OutputNamingMode,
+    PresetKind, PresetTemplate, ProviderKind, QueueEvent, QueueEventType, QueueJobRecord,
+    QueueJobState, RepairProposal, RiskLevel, SettingsView,
 };
 use morf_core::secret_store::{OsKeyringBackend, SecretStore, KEYRING_SERVICE};
 use tokio_util::sync::CancellationToken;
@@ -399,6 +399,9 @@ struct QueueSettingsKey {
     max_repair_attempts: u32,
     use_hardware_accel: bool,
     provider_id: String,
+    output_naming_mode: OutputNamingMode,
+    output_custom_suffix: String,
+    replace_original: bool,
 }
 
 /* -------------------------------------------------------------------------- */
@@ -963,6 +966,9 @@ impl MorfService {
                 .provider_id
                 .clone()
                 .unwrap_or_else(|| config.active_provider_id.clone()),
+            output_naming_mode: config.output_naming_mode,
+            output_custom_suffix: config.output_custom_suffix.clone(),
+            replace_original: config.replace_original,
         }
     }
 
@@ -971,6 +977,9 @@ impl MorfService {
         options.concurrency = key.concurrency;
         options.conflict_policy = Some(key.conflict_policy);
         options.max_repair_attempts = key.max_repair_attempts;
+        options.output_naming_mode = key.output_naming_mode;
+        options.output_custom_suffix = key.output_custom_suffix.clone();
+        options.replace_original = key.replace_original;
         if key.use_hardware_accel {
             if let Ok(cache) = self.env_cache.lock() {
                 if let Some(env) = cache.as_ref() {
@@ -1296,6 +1305,31 @@ impl MorfService {
         }
         if let Ok(mut providers) = self.job_providers.lock() {
             providers.clear();
+        }
+        self.emit_snapshot();
+        IpcResult::ok(self.snapshot())
+    }
+
+    /// Remove only `succeeded` jobs from the queue (keeping failed/canceled and
+    /// active jobs). Used by the `autoClearCompleted` setting and the compact
+    /// task-queue toggle.
+    pub fn clear_succeeded(&self) -> IpcResult<QueueSnapshot> {
+        if let Some(queue) = self.current_queue() {
+            if let Err(message) = queue.clear_succeeded() {
+                return IpcResult::err("QUEUE_BUSY", message);
+            }
+        }
+        // Archived entries that succeeded can also be dropped safely; failed and
+        // canceled archived records remain retryable.
+        if let Ok(mut archived) = self.archived_jobs.lock() {
+            archived.retain(|record| record.state != QueueJobState::Succeeded);
+        }
+        let remaining_ids: HashSet<String> = self
+            .current_queue()
+            .map(|queue| queue.list().into_iter().map(|record| record.id).collect())
+            .unwrap_or_default();
+        if let Ok(mut providers) = self.job_providers.lock() {
+            providers.retain(|id, _| remaining_ids.contains(id));
         }
         self.emit_snapshot();
         IpcResult::ok(self.snapshot())

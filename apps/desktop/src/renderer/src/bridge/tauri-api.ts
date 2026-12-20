@@ -168,6 +168,7 @@ export function createTauriApi(): MorfApi {
       pause: () => call(MORF_COMMANDS.queuePause),
       resume: () => call(MORF_COMMANDS.queueResume),
       clearFinished: () => call(MORF_COMMANDS.queueClearFinished),
+      clearSucceeded: () => call(MORF_COMMANDS.queueClearSucceeded),
       snapshot: () => call(MORF_COMMANDS.queueSnapshot),
       onEvent: (listener: (event: QueueEvent) => void) =>
         subscribe<QueueEvent>(MORF_EVENTS.queueEvent, listener),

@@ -21,6 +21,12 @@ import { useEffect, useState } from 'react';
 
 import type { AppConfig, ProviderConfig, ThemeMode } from '../../../shared/channels';
 import { formatBytes } from '../lib/format';
+import {
+  OUTPUT_NAMING_LABEL,
+  OUTPUT_NAMING_OPTIONS,
+  previewOutputFileName,
+  sanitizeOutputSuffix,
+} from '../lib/naming';
 import { useMorfStore } from '../store/useMorfStore';
 
 function ProviderCard({ provider }: { provider: ProviderConfig }): React.JSX.Element {
@@ -225,6 +231,11 @@ export function SettingsDrawer(): React.JSX.Element | null {
     setCustomDirDraft(settings.config?.customOutputDir ?? '');
   }, [settings.config?.customOutputDir]);
 
+  const [suffixDraft, setSuffixDraft] = useState(settings.config?.outputCustomSuffix ?? '_morf');
+  useEffect(() => {
+    setSuffixDraft(settings.config?.outputCustomSuffix ?? '_morf');
+  }, [settings.config?.outputCustomSuffix]);
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -417,6 +428,95 @@ export function SettingsDrawer(): React.JSX.Element | null {
                     </select>
                   </label>
 
+                  {/* Output naming rule */}
+                  <div className="space-y-1.5 border-t border-[var(--morf-border)] pt-2.5">
+                    <span className="block text-[11px] text-[var(--morf-text-muted)]">输出文件命名规则</span>
+                    <div
+                      className="grid grid-cols-3 gap-0.5 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] p-0.5 text-[10.5px]"
+                      role="group"
+                      aria-label="输出文件命名规则"
+                    >
+                      {OUTPUT_NAMING_OPTIONS.map((mode) => {
+                        const active = config.outputNamingMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => void updateSettings({ outputNamingMode: mode })}
+                            className={`rounded px-1.5 py-1 font-medium transition-colors ${
+                              active
+                                ? 'bg-[var(--morf-accent)] text-[var(--morf-accent-contrast)] shadow-xs'
+                                : 'text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
+                            }`}
+                          >
+                            {OUTPUT_NAMING_LABEL[mode]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10.5px] leading-relaxed text-[var(--morf-text-muted)]">
+                      临时片段（链条中间产物）始终保留内部临时文件名，不受此规则影响；多文件合并任务在「保留原文件名」下保留方案默认文件名。
+                    </p>
+
+                    {config.outputNamingMode === 'custom-suffix' ? (
+                      <div className="space-y-1">
+                        <label className="block space-y-1">
+                          <span className="text-[11px] text-[var(--morf-text-muted)]">统一后缀</span>
+                          <input
+                            type="text"
+                            value={suffixDraft}
+                            onChange={(event) => setSuffixDraft(event.target.value)}
+                            onBlur={() => {
+                              const cleaned = sanitizeOutputSuffix(suffixDraft);
+                              if (cleaned !== config.outputCustomSuffix) {
+                                void updateSettings({ outputCustomSuffix: cleaned });
+                              }
+                              setSuffixDraft(cleaned);
+                            }}
+                            placeholder="_morf"
+                            className="w-full rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--morf-text)]"
+                          />
+                        </label>
+                        <div className="flex items-center gap-1.5 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1 text-[10.5px]">
+                          <span className="shrink-0 text-[var(--morf-text-muted)]">文件名预览</span>
+                          <span className="truncate font-mono text-[var(--morf-text-secondary)]">
+                            {previewOutputFileName(
+                              {
+                                outputFileName: 'video.mp4',
+                                outputExt: 'mp4',
+                                intermediate: false,
+                                inputIndices: [0],
+                                dependsOn: [],
+                              },
+                              [
+                                {
+                                  path: 'C:\\media\\video.mp4',
+                                  fileName: 'video.mp4',
+                                  ext: 'mp4',
+                                  sizeBytes: 0,
+                                  formatName: 'mp4',
+                                  durationSec: null,
+                                  bitRate: null,
+                                  videoStreams: [],
+                                  audioStreams: [],
+                                  subtitleStreams: [],
+                                },
+                              ],
+                              'custom-suffix',
+                              suffixDraft,
+                            )}
+                          </span>
+                        </div>
+                        {suffixDraft !== sanitizeOutputSuffix(suffixDraft) ? (
+                          <p className="text-[10px] font-medium text-[var(--morf-warning)]">
+                            实际生效后缀：{sanitizeOutputSuffix(suffixDraft)}（已移除 Windows 非法字符 / 尾部点号）
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2.5">
                     <label className="block space-y-1">
                       <span className="text-[11px] text-[var(--morf-text-muted)]">并发任务数 (1–4)</span>
@@ -466,6 +566,32 @@ export function SettingsDrawer(): React.JSX.Element | null {
                     />
                     <span>规划方案时优先使用已验证的硬件编码器</span>
                   </label>
+                  <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--morf-text-secondary)]">
+                    <input
+                      type="checkbox"
+                      checked={config.autoClearCompleted}
+                      onChange={(event) => void updateSettings({ autoClearCompleted: event.target.checked })}
+                      className="accent-[var(--morf-accent)]"
+                      data-testid="settings-auto-clear"
+                    />
+                    <span>任务完成后自动清理已完成项</span>
+                  </label>
+                  <p className="pl-5 text-[10px] leading-relaxed text-[var(--morf-text-muted)]">
+                    仅自动清除「已完成」任务并弹出完成提示；失败、已取消、运行中与排队中的任务始终保留，便于查看日志与重试。
+                  </p>
+                  <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--morf-text-secondary)]">
+                    <input
+                      type="checkbox"
+                      checked={config.replaceOriginal}
+                      onChange={(event) => void updateSettings({ replaceOriginal: event.target.checked })}
+                      className="accent-[var(--morf-accent)]"
+                      data-testid="settings-replace-original"
+                    />
+                    <span>处理后替换原文件（安全原子替换）</span>
+                  </label>
+                  <p className="pl-5 text-[10px] leading-relaxed text-[var(--morf-text-muted)]">
+                    处理成功并经 FFprobe 校验通过后替换原文件；仅对单文件任务生效，多文件合并任务不替换。替换原文件优先于输出文件命名规则。
+                  </p>
                 </div>
               </section>
 

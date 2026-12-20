@@ -704,6 +704,29 @@ pub enum ThemeMode {
     System,
 }
 
+/// How final (non-intermediate) output files are named.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutputNamingMode {
+    /// Keep the output filename planned by the AI / preset renderer.
+    #[default]
+    PresetDefault,
+    /// Single-source jobs reuse the original input stem; multi-file merges
+    /// keep their planned output filename.
+    KeepOriginal,
+    /// Single-source jobs become `<inputStem><suffix>.<ext>`; multi-file
+    /// merges get the suffix appended to their planned output filename.
+    CustomSuffix,
+}
+
+/// Default suffix used by [`OutputNamingMode::CustomSuffix`] when the config
+/// field is absent or sanitizes to an empty string.
+pub const DEFAULT_OUTPUT_CUSTOM_SUFFIX: &str = "_morf";
+
+fn default_output_custom_suffix() -> String {
+    DEFAULT_OUTPUT_CUSTOM_SUFFIX.to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -721,6 +744,20 @@ pub struct AppConfig {
     pub theme: ThemeMode,
     pub ffmpeg_path: String,
     pub ffprobe_path: String,
+    /// Output naming rule for final jobs. Defaults to the planned name so
+    /// legacy `config.json` files deserialize unchanged.
+    #[serde(default)]
+    pub output_naming_mode: OutputNamingMode,
+    /// Unified suffix for [`OutputNamingMode::CustomSuffix`].
+    #[serde(default = "default_output_custom_suffix")]
+    pub output_custom_suffix: String,
+    /// Automatically clear `succeeded` jobs from the queue after completion.
+    #[serde(default)]
+    pub auto_clear_completed: bool,
+    /// Replace the original file with the verified output for eligible
+    /// single-source jobs.
+    #[serde(default)]
+    pub replace_original: bool,
 }
 
 /// Partial update accepted by `settings_update`. Unknown keys are tolerated so
@@ -742,6 +779,10 @@ pub struct AppConfigPatch {
     pub theme: Option<ThemeMode>,
     pub ffmpeg_path: Option<String>,
     pub ffprobe_path: Option<String>,
+    pub output_naming_mode: Option<OutputNamingMode>,
+    pub output_custom_suffix: Option<String>,
+    pub auto_clear_completed: Option<bool>,
+    pub replace_original: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
