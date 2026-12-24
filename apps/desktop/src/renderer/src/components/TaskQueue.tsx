@@ -2,6 +2,7 @@ import {
   Ban,
   CheckCircle2,
   CircleAlert,
+  Eraser,
   FolderOpen,
   ListChecks,
   LoaderCircle,
@@ -111,6 +112,9 @@ export function TaskQueue(): React.JSX.Element {
   const selectedJobId = useMorfStore((state) => state.queue.selectedJobId);
   const maxRepairAttempts = useMorfStore((state) => state.settings.config?.maxRepairAttempts ?? 2);
   const autoClearCompleted = useMorfStore((state) => state.settings.config?.autoClearCompleted ?? false);
+  const autoClearMediaPool = useMorfStore(
+    (state) => state.settings.config?.autoClearMediaPoolOnComplete ?? false,
+  );
   const updateSettings = useMorfStore((state) => state.updateSettings);
   const selectJob = useMorfStore((state) => state.selectJob);
   const openLogs = useMorfStore((state) => state.openLogs);
@@ -226,6 +230,31 @@ export function TaskQueue(): React.JSX.Element {
               aria-hidden
             />
             <span>完成后自动清理</span>
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoClearMediaPool}
+            aria-label="任务完成后自动清空媒体池"
+            onClick={() =>
+              void updateSettings({ autoClearMediaPoolOnComplete: !autoClearMediaPool })
+            }
+            className={`flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors xl:px-2 ${
+              autoClearMediaPool
+                ? 'border-[var(--morf-accent)]/40 bg-[var(--morf-accent-soft)] text-[var(--morf-accent)]'
+                : 'border-transparent text-[var(--morf-text-muted)] hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text-secondary)]'
+            }`}
+            title="全部任务成功完成后自动清空左侧媒体池（失败或中止任务保留文件便于重试）"
+            data-testid="queue-auto-clear-media-pool-toggle"
+          >
+            <Eraser size={11.5} aria-hidden />
+            <span className="hidden min-[1100px]:inline">清空媒体池</span>
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                autoClearMediaPool ? 'bg-[var(--morf-accent)]' : 'bg-[var(--morf-text-muted)]/50'
+              }`}
+              aria-hidden
+            />
           </button>
         </div>
       </div>

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   DEFAULT_AUTO_CLEAR_COMPLETED,
+  DEFAULT_AUTO_CLEAR_MEDIA_POOL_ON_COMPLETE,
   DEFAULT_OUTPUT_CUSTOM_SUFFIX,
   DEFAULT_OUTPUT_NAMING_MODE,
   DEFAULT_REPLACE_ORIGINAL,
@@ -168,6 +169,7 @@ describe('output naming helpers', () => {
     expect(DEFAULT_OUTPUT_NAMING_MODE).toBe('preset-default');
     expect(DEFAULT_OUTPUT_CUSTOM_SUFFIX).toBe('_morf');
     expect(DEFAULT_AUTO_CLEAR_COMPLETED).toBe(false);
+    expect(DEFAULT_AUTO_CLEAR_MEDIA_POOL_ON_COMPLETE).toBe(false);
     expect(DEFAULT_REPLACE_ORIGINAL).toBe(false);
     expect(OUTPUT_NAMING_OPTIONS).toEqual([
       'preset-default',
@@ -183,6 +185,7 @@ describe('output naming helpers', () => {
     expect(legacy.outputNamingMode).toBe('preset-default');
     expect(legacy.outputCustomSuffix).toBe('_morf');
     expect(legacy.autoClearCompleted).toBe(false);
+    expect(legacy.autoClearMediaPoolOnComplete).toBe(false);
     expect(legacy.replaceOriginal).toBe(false);
     expect(legacy.conflictPolicy).toBe('rename');
 
@@ -192,11 +195,13 @@ describe('output naming helpers', () => {
       outputNamingMode: 'custom-suffix',
       outputCustomSuffix: '_final',
       autoClearCompleted: true,
+      autoClearMediaPoolOnComplete: true,
       replaceOriginal: true,
     });
     expect(configured.outputNamingMode).toBe('custom-suffix');
     expect(configured.outputCustomSuffix).toBe('_final');
     expect(configured.autoClearCompleted).toBe(true);
+    expect(configured.autoClearMediaPoolOnComplete).toBe(true);
     expect(configured.replaceOriginal).toBe(true);
   });
 });

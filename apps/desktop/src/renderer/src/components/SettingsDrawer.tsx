@@ -582,6 +582,21 @@ export function SettingsDrawer(): React.JSX.Element | null {
                   <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--morf-text-secondary)]">
                     <input
                       type="checkbox"
+                      checked={config.autoClearMediaPoolOnComplete}
+                      onChange={(event) =>
+                        void updateSettings({ autoClearMediaPoolOnComplete: event.target.checked })
+                      }
+                      className="accent-[var(--morf-accent)]"
+                      data-testid="settings-auto-clear-media-pool"
+                    />
+                    <span>任务完成后自动清空媒体池</span>
+                  </label>
+                  <p className="pl-5 text-[10px] leading-relaxed text-[var(--morf-text-muted)]">
+                    队列中全部任务均成功完成后，自动清空左侧媒体池（若有失败或中止任务则保留文件便于重试）
+                  </p>
+                  <label className="flex cursor-pointer items-center gap-2 text-[11.5px] text-[var(--morf-text-secondary)]">
+                    <input
+                      type="checkbox"
                       checked={config.replaceOriginal}
                       onChange={(event) => void updateSettings({ replaceOriginal: event.target.checked })}
                       className="accent-[var(--morf-accent)]"

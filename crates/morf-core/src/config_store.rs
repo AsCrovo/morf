@@ -75,6 +75,7 @@ pub fn create_default_config() -> AppConfig {
         output_naming_mode: OutputNamingMode::PresetDefault,
         output_custom_suffix: DEFAULT_OUTPUT_CUSTOM_SUFFIX.to_string(),
         auto_clear_completed: false,
+        auto_clear_media_pool_on_complete: false,
         replace_original: false,
     }
 }
@@ -211,6 +212,9 @@ fn apply_patch(mut config: AppConfig, patch: &AppConfigPatch) -> AppConfig {
     }
     if let Some(value) = patch.auto_clear_completed {
         config.auto_clear_completed = value;
+    }
+    if let Some(value) = patch.auto_clear_media_pool_on_complete {
+        config.auto_clear_media_pool_on_complete = value;
     }
     if let Some(value) = patch.replace_original {
         config.replace_original = value;
@@ -504,6 +508,7 @@ mod tests {
         assert_eq!(config.output_naming_mode, OutputNamingMode::PresetDefault);
         assert_eq!(config.output_custom_suffix, "_morf");
         assert!(!config.auto_clear_completed);
+        assert!(!config.auto_clear_media_pool_on_complete);
         assert!(!config.replace_original);
         // A corrupt-style backup must NOT have been produced: the file parsed cleanly.
         let backups: Vec<_> = std::fs::read_dir(&dir)
@@ -526,6 +531,7 @@ mod tests {
                 output_naming_mode: Some(OutputNamingMode::CustomSuffix),
                 output_custom_suffix: Some("_final".to_string()),
                 auto_clear_completed: Some(true),
+                auto_clear_media_pool_on_complete: Some(true),
                 replace_original: Some(true),
                 ..Default::default()
             })
@@ -533,6 +539,7 @@ mod tests {
         assert_eq!(updated.output_naming_mode, OutputNamingMode::CustomSuffix);
         assert_eq!(updated.output_custom_suffix, "_final");
         assert!(updated.auto_clear_completed);
+        assert!(updated.auto_clear_media_pool_on_complete);
         assert!(updated.replace_original);
 
         let raw = std::fs::read_to_string(dir.join(CONFIG_FILE_NAME)).unwrap();
@@ -540,6 +547,7 @@ mod tests {
         assert_eq!(parsed.output_naming_mode, OutputNamingMode::CustomSuffix);
         assert_eq!(parsed.output_custom_suffix, "_final");
         assert!(parsed.auto_clear_completed);
+        assert!(parsed.auto_clear_media_pool_on_complete);
         assert!(parsed.replace_original);
         let reloaded = ConfigStore::new(&dir).load();
         assert_eq!(reloaded, parsed);
@@ -557,6 +565,63 @@ mod tests {
             serde_json::to_value(OutputNamingMode::CustomSuffix).unwrap(),
             serde_json::json!("custom-suffix")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auto_clear_media_pool_on_complete_defaults_false_and_round_trips_true() {
+        // Legacy JSON predating the field deserializes cleanly with `false`.
+        let legacy = serde_json::json!({
+            "providers": default_provider_configs(),
+            "activeProviderId": "ollama-local",
+            "outputDirMode": "same-dir-subfolder",
+            "outputSubfolder": "morf-output",
+            "customOutputDir": "",
+            "conflictPolicy": "rename",
+            "concurrency": 1,
+            "executionMode": "confirm",
+            "autoRepair": true,
+            "maxRepairAttempts": 2,
+            "useHardwareAccel": true,
+            "theme": "dark",
+            "ffmpegPath": "",
+            "ffprobePath": ""
+        });
+        let parsed: AppConfig = serde_json::from_value(legacy).unwrap();
+        assert!(!parsed.auto_clear_media_pool_on_complete);
+
+        // The default config also keeps it off.
+        assert!(!create_default_config().auto_clear_media_pool_on_complete);
+
+        // `true` serializes as the camelCase wire key and round-trips.
+        let dir = temp_dir("auto-clear-pool");
+        let store = ConfigStore::new(&dir);
+        store.load();
+        let updated = store
+            .update(&AppConfigPatch {
+                auto_clear_media_pool_on_complete: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(updated.auto_clear_media_pool_on_complete);
+        let raw = std::fs::read_to_string(dir.join(CONFIG_FILE_NAME)).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            value.get("autoClearMediaPoolOnComplete"),
+            Some(&serde_json::json!(true))
+        );
+        let reloaded: AppConfig = serde_json::from_str(&raw).unwrap();
+        assert!(reloaded.auto_clear_media_pool_on_complete);
+        assert_eq!(ConfigStore::new(&dir).load(), reloaded);
+
+        // Turning it back off round-trips too.
+        let reset = store
+            .update(&AppConfigPatch {
+                auto_clear_media_pool_on_complete: Some(false),
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(!reset.auto_clear_media_pool_on_complete);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

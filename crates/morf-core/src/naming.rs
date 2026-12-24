@@ -340,6 +340,7 @@ mod tests {
             output_naming_mode: naming,
             output_custom_suffix: suffix.into(),
             auto_clear_completed: false,
+            auto_clear_media_pool_on_complete: false,
             replace_original: false,
         }
     }

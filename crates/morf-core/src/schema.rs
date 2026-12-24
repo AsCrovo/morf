@@ -758,6 +758,11 @@ pub struct AppConfig {
     /// Automatically clear `succeeded` jobs from the queue after completion.
     #[serde(default)]
     pub auto_clear_completed: bool,
+    /// Automatically clear the media pool once every job in the batch has
+    /// succeeded. Defaults to `false` so legacy `config.json` files deserialize
+    /// unchanged.
+    #[serde(default)]
+    pub auto_clear_media_pool_on_complete: bool,
     /// Replace the original file with the verified output for eligible
     /// single-source jobs.
     #[serde(default)]
@@ -786,6 +791,7 @@ pub struct AppConfigPatch {
     pub output_naming_mode: Option<OutputNamingMode>,
     pub output_custom_suffix: Option<String>,
     pub auto_clear_completed: Option<bool>,
+    pub auto_clear_media_pool_on_complete: Option<bool>,
     pub replace_original: Option<bool>,
 }
 

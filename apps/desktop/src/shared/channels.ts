@@ -314,6 +314,8 @@ export interface AppConfig {
   outputCustomSuffix: string;
   /** Automatically clear succeeded jobs after completion. */
   autoClearCompleted: boolean;
+  /** Automatically clear the media pool once every queued job succeeds. */
+  autoClearMediaPoolOnComplete: boolean;
   /** Replace the original file with the verified single-source output. */
   replaceOriginal: boolean;
 }
@@ -322,6 +324,7 @@ export interface AppConfig {
 export const DEFAULT_OUTPUT_NAMING_MODE: OutputNamingMode = 'preset-default';
 export const DEFAULT_OUTPUT_CUSTOM_SUFFIX = '_morf';
 export const DEFAULT_AUTO_CLEAR_COMPLETED = false;
+export const DEFAULT_AUTO_CLEAR_MEDIA_POOL_ON_COMPLETE = false;
 export const DEFAULT_REPLACE_ORIGINAL = false;
 
 /**
@@ -348,6 +351,8 @@ export function withConfigDefaults(config: Partial<AppConfig>): AppConfig {
     outputNamingMode: config.outputNamingMode ?? DEFAULT_OUTPUT_NAMING_MODE,
     outputCustomSuffix: config.outputCustomSuffix ?? DEFAULT_OUTPUT_CUSTOM_SUFFIX,
     autoClearCompleted: config.autoClearCompleted ?? DEFAULT_AUTO_CLEAR_COMPLETED,
+    autoClearMediaPoolOnComplete:
+      config.autoClearMediaPoolOnComplete ?? DEFAULT_AUTO_CLEAR_MEDIA_POOL_ON_COMPLETE,
     replaceOriginal: config.replaceOriginal ?? DEFAULT_REPLACE_ORIGINAL,
   };
 }

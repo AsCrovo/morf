@@ -16,7 +16,11 @@ import type {
 } from '../../../shared/channels';
 import { withConfigDefaults } from '../../../shared/channels';
 import { getMorfApi } from '../bridge/tauri-api';
-import { isActiveQueueState, shouldScheduleAutoClear } from '../lib/queue-auto-clear';
+import {
+  isActiveQueueState,
+  shouldAutoClearMediaPoolOnComplete,
+  shouldScheduleAutoClear,
+} from '../lib/queue-auto-clear';
 import { defaultPresetParams, formatPresetPrompt, presetNeedsDurations } from '../presets';
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
@@ -867,6 +871,10 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
   },
 
   handleQueueEvent: (event: QueueEvent) => {
+    // Capture whether active queue work existed before this event so a
+    // `succeeded` transition can tell "a running batch just finished" apart
+    // from an idle queue that merely received new media files.
+    const preEventHadActive = get().queue.jobs.some((job) => isActiveQueueState(job.state));
     let completed: { id: string; outputName: string; intermediate: boolean } | null = null;
     set((state) => {
       const logs = state.queue.logs[event.jobId] ?? [];
@@ -937,6 +945,27 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
         if (shouldScheduleAutoClear({ enabled: true, intermediate: done.intermediate, hasActiveJobs })) {
           scheduleAutoClear();
         }
+      }
+    }
+    // Auto-clear the media pool only when an active batch just settled with a
+    // `succeeded` transition and zero active / failed / canceled jobs remain.
+    // `autoClearCompleted` only ever removes succeeded rows, so any failed or
+    // canceled job stays visible here and blocks clearing.
+    if (event.type === 'state' && event.state === 'succeeded') {
+      const state = get();
+      const previousWasActive =
+        event.previousState !== undefined && isActiveQueueState(event.previousState);
+      if (
+        shouldAutoClearMediaPoolOnComplete({
+          enabled: state.settings.config?.autoClearMediaPoolOnComplete === true,
+          justSucceeded: true,
+          batchWasActive: preEventHadActive || previousWasActive,
+          states: state.queue.jobs.map((job) => job.state),
+          mediaPoolLength: state.media.files.length,
+        })
+      ) {
+        state.clearMedia();
+        state.pushNotice('success', '全部任务已完成，已自动清空媒体池');
       }
     }
   },
