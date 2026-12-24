@@ -20,8 +20,7 @@ use morf_core::guard::{
 };
 use morf_core::media_scanner::expand_media_paths;
 use morf_core::planner::{create_provider, generate_plan, LlmClient};
-use morf_core::preset_store::{PresetMutation, PresetStore};
-use morf_core::presets::{render_preset_prompt, render_preset_with_durations};
+use morf_core::presets::{render_preset_plan, PresetMutation, PresetStore};
 use morf_core::probe::{detect_hardware_capabilities, probe_media};
 use morf_core::runner::queue::{JobQueue, JobQueueOptions, QueuedJobInput};
 use morf_core::schema::{
@@ -876,26 +875,10 @@ impl MorfService {
             }
         };
         if preset.effective_kind() == PresetKind::Prompt {
-            let prompt = match render_preset_prompt(&preset, &input.param_values) {
-                Ok(prompt) => prompt,
-                Err(message) => return IpcResult::err("PRESET_RENDER_FAILED", message),
+            return match render_preset_plan(&preset, &[], &input.param_values, &[]) {
+                Ok(plan) => IpcResult::ok(plan),
+                Err(message) => IpcResult::err("PRESET_RENDER_FAILED", message),
             };
-            return IpcResult::ok(ExecutionPlan {
-                mode: preset.mode,
-                summary: format!("将自然语言指令预设「{}」填入 AI 指令台：{}", preset.name, prompt),
-                warnings: vec!["该预设为自然语言指令预设，请将其填入指令台后由 AI 生成方案。".to_string()],
-                used_hardware_accel: None,
-                jobs: vec![morf_core::schema::JobSpec::standalone(
-                    format!("{}-prompt", preset.id),
-                    format!("自然语言指令：{}", preset.name),
-                    vec![0],
-                    String::new(),
-                    String::new(),
-                    vec![prompt],
-                    RiskLevel::Safe,
-                    preset.description.clone(),
-                )],
-            });
         }
         let resolved_inputs: Vec<String> = input
             .input_paths
@@ -921,53 +904,19 @@ impl MorfService {
                     .filter(|value| value.is_finite() && *value > 0.0)
             })
             .collect();
-        let jobs = match render_preset_with_durations(
-            &preset,
-            &resolved_inputs,
-            &input.param_values,
-            &durations,
-        ) {
-            Ok(jobs) => jobs,
+        let plan = match render_preset_plan(&preset, &resolved_inputs, &input.param_values, &durations) {
+            Ok(plan) => plan,
             Err(message) => return IpcResult::err("PRESET_RENDER_FAILED", message),
         };
         let options = GuardOptions {
             conflict_policy: input.conflict_policy,
             allow_network_protocols: false,
         };
-        for job in &jobs {
+        for job in &plan.jobs {
             if let Err(error) = validate_job_spec(job, &resolved_inputs, &options) {
                 return IpcResult::err("PRESET_RENDER_FAILED", error.message);
             }
         }
-        let mut warnings: Vec<String> = Vec::new();
-        if preset.category == "concat" {
-            warnings.push(
-                "无损拼接要求所有输入片段具有相同的编码参数与封装格式。".to_string(),
-            );
-        }
-        if jobs.iter().any(|job| job.depends_on.len() >= 2) {
-            warnings.push(
-                "无损拼接要求所有片段具有相同的编码参数与封装格式；临时片段会在拼接完成后自动清理。"
-                    .to_string(),
-            );
-        }
-        if jobs.iter().any(|job| matches!(job.risk_level, RiskLevel::Destructive)) {
-            warnings.push(
-                "该预设会移除部分轨道（-an / -vn / -sn），建议执行前核对命令预览。".to_string(),
-            );
-        }
-        let plan = ExecutionPlan {
-            mode: preset.mode,
-            summary: format!(
-                "将使用预设「{}」处理 {} 个文件，共生成 {} 个任务。",
-                preset.name,
-                resolved_inputs.len(),
-                jobs.len()
-            ),
-            warnings,
-            used_hardware_accel: None,
-            jobs,
-        };
         IpcResult::ok(plan)
     }
 

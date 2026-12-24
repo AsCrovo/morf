@@ -1,4 +1,4 @@
-import { formatHms } from './format';
+import { formatHms } from '../lib/format';
 
 export type TimeRangeMode = 'keep' | 'remove';
 

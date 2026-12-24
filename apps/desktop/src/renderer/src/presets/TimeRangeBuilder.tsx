@@ -19,7 +19,7 @@ import {
   type TimeRangeMode,
   type TimeRangeParam,
   type TimeRangeSegment,
-} from '../lib/time-range';
+} from './time-range';
 import { useMorfStore } from '../store/useMorfStore';
 
 export type { TimeRangeMode, TimeRangeParam, TimeRangeSegment };

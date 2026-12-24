@@ -7,7 +7,7 @@ import { EnvironmentBanner } from './components/EnvironmentBanner';
 import { LogDrawer } from './components/LogDrawer';
 import { MediaPool } from './components/MediaPool';
 import { PlanReviewCard } from './components/PlanReviewCard';
-import { PresetsDrawer } from './components/PresetsDrawer';
+import { PresetsDrawer } from './presets';
 import { PromptConsole } from './components/PromptConsole';
 import { SettingsDrawer } from './components/SettingsDrawer';
 import { TaskQueue } from './components/TaskQueue';

@@ -16,14 +16,8 @@ import type {
 } from '../../../shared/channels';
 import { withConfigDefaults } from '../../../shared/channels';
 import { getMorfApi } from '../bridge/tauri-api';
-import { renderPromptTemplate } from '../lib/format';
 import { isActiveQueueState, shouldScheduleAutoClear } from '../lib/queue-auto-clear';
-import {
-  buildTimeRangePrompt,
-  defaultTimeRangeSegment,
-  parseTimeRangeModeParam,
-  parseTimeRangesParam,
-} from '../lib/time-range';
+import { defaultPresetParams, formatPresetPrompt, presetNeedsDurations } from '../presets';
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -1016,12 +1010,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
   selectPreset: (presetId: string | null) => {
     set((state) => {
       const preset = state.presets.presets.find((entry) => entry.id === presetId);
-      const paramValues: Record<string, string | number> = {};
-      if (preset) {
-        for (const parameter of preset.parameters) {
-          paramValues[parameter.key] = parameter.defaultValue;
-        }
-      }
+      const paramValues = preset ? defaultPresetParams(preset) : {};
       return { presets: { ...state.presets, selectedPresetId: presetId, paramValues } };
     });
   },
@@ -1036,12 +1025,7 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     set((state) => {
       const targetId = presetId ?? state.presets.selectedPresetId;
       const preset = state.presets.presets.find((entry) => entry.id === targetId);
-      const paramValues: Record<string, string | number> = {};
-      if (preset) {
-        for (const parameter of preset.parameters) {
-          paramValues[parameter.key] = parameter.defaultValue;
-        }
-      }
+      const paramValues = preset ? defaultPresetParams(preset) : {};
       return { presets: { ...state.presets, paramValues } };
     });
   },
@@ -1186,18 +1170,20 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     }
     set((s) => ({ prompt: { ...s.prompt, isPlanning: true, planError: null } }));
     try {
-      // Duration-dependent presets (multi-range `remove` mode) need the probed
-      // duration per input file, in the same order as `inputPaths`.
-      const durationsSec = state.media.files.map((file) =>
-        file.durationSec !== null && Number.isFinite(file.durationSec) && file.durationSec > 0
-          ? file.durationSec
-          : null,
-      );
+      // Duration-dependent presets (flagged via the preset UI registry) receive
+      // the probed duration per input file, in the same order as `inputPaths`.
+      const durationsSec = preset && presetNeedsDurations(preset)
+        ? state.media.files.map((file) =>
+            file.durationSec !== null && Number.isFinite(file.durationSec) && file.durationSec > 0
+              ? file.durationSec
+              : null,
+          )
+        : undefined;
       const result = await api().presets.render({
         presetId,
         inputPaths,
         paramValues: state.presets.paramValues,
-        durationsSec,
+        ...(durationsSec !== undefined ? { durationsSec } : {}),
         ...(state.prompt.conflictPolicy !== null ? { conflictPolicy: state.prompt.conflictPolicy } : {}),
       });
       if (!result.ok) {
@@ -1220,24 +1206,11 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     if (!presetId) return;
     const preset = state.presets.presets.find((entry) => entry.id === presetId);
     if (!preset) return;
-    if (preset.kind === 'multi-range') {
-      // Deterministic multi-range preset: build the same Chinese phrasing the
-      // TimeRangeBuilder uses from the stored `mode` + `ranges` params.
-      const mode = parseTimeRangeModeParam(state.presets.paramValues['mode'] ?? 'keep');
-      const segments =
-        parseTimeRangesParam(state.presets.paramValues['ranges']) ?? [defaultTimeRangeSegment()];
-      get().setUserPrompt(buildTimeRangePrompt(mode, segments));
-      set((s) => ({
-        ui: { ...s.ui, presetsOpen: false, promptFocusRequest: s.ui.promptFocusRequest + 1 },
-      }));
-      return;
-    }
-    const template = preset.promptTemplate ?? '';
-    if (template.trim().length === 0) {
+    const rendered = formatPresetPrompt(preset, state.presets.paramValues);
+    if (!rendered) {
       get().pushNotice('warning', '该预设没有可填入的自然语言指令模板。');
       return;
     }
-    const rendered = renderPromptTemplate(template, preset, state.presets.paramValues);
     get().setUserPrompt(rendered);
     set((s) => ({
       ui: { ...s.ui, presetsOpen: false, promptFocusRequest: s.ui.promptFocusRequest + 1 },

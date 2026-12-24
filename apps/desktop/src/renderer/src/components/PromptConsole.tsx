@@ -3,34 +3,18 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { PresetTemplate } from '../../../shared/channels';
 
-import { renderPromptTemplate } from '../lib/format';
-import { defaultTimeRangeSegment } from '../lib/time-range';
+import {
+  SCENARIO_CHIPS,
+  TimeRangeBuilder,
+  createEmptyCustomPresetDraft,
+  defaultTimeRangeSegment,
+  formatPresetPrompt,
+  getQuickMultiRangePreset,
+  getQuickPromptPresets,
+  isTimeRangeSyncTarget,
+  type TimeRangeFillParams,
+} from '../presets';
 import { useMorfStore } from '../store/useMorfStore';
-import { TimeRangeBuilder, type TimeRangeFillParams } from './TimeRangeBuilder';
-
-interface ScenarioChip {
-  label: string;
-  prompt: string;
-}
-
-const SCENARIO_CHIPS: ScenarioChip[] = [
-  {
-    label: '转剪辑兼容 MP4',
-    prompt: '转换为适合剪辑软件和播放器兼容的 8-bit H.264 + AAC MP4（保留原始分辨率与帧率）',
-  },
-  {
-    label: '硬件加速压缩',
-    prompt: '使用本机硬件编码器高画质压缩体积，尽量保持清晰度并写入 faststart',
-  },
-  {
-    label: '提取全部字幕',
-    prompt: '无损提取视频中的全部内置字幕轨道为 SRT 文件',
-  },
-  {
-    label: '转高画质 GIF',
-    prompt: '生成高画质调色板 GIF 动图（宽度 640px，15 FPS，循环播放）',
-  },
-];
 
 export function PromptConsole(): React.JSX.Element {
   const userPrompt = useMorfStore((state) => state.prompt.userPrompt);
@@ -72,20 +56,14 @@ export function PromptConsole(): React.JSX.Element {
 
   // User-created natural-language prompt presets become quick chips.
   const promptPresets: PresetTemplate[] = useMemo(
-    () =>
-      presets.filter(
-        (preset) =>
-          preset.kind === 'prompt' &&
-          !preset.id.startsWith('remove-time-range') &&
-          !preset.id.startsWith('multi-time-range'),
-      ),
+    () => getQuickPromptPresets(presets),
     [presets],
   );
 
   // The deterministic multi-range preset is also offered as a quick chip so the
   // builder opens in keep mode with 1 default row (00:00:00–00:00:10).
   const multiRangePreset = useMemo(
-    () => presets.find((preset) => preset.id === 'multi-time-range-concat') ?? null,
+    () => getQuickMultiRangePreset(presets),
     [presets],
   );
 
@@ -114,9 +92,9 @@ export function PromptConsole(): React.JSX.Element {
   };
 
   const applyPromptPreset = (preset: PresetTemplate): void => {
-    const template = preset.promptTemplate ?? '';
-    if (template.trim().length === 0) return;
-    setUserPrompt(renderPromptTemplate(template, preset, {}));
+    const rendered = formatPresetPrompt(preset, {});
+    if (!rendered) return;
+    setUserPrompt(rendered);
     requestPromptFocus();
   };
 
@@ -128,13 +106,11 @@ export function PromptConsole(): React.JSX.Element {
 
   const onRangeFilled = (params: TimeRangeFillParams): void => {
     setRangeOpen(false);
-    // Keep the multi-range preset params in sync when it is the selected
-    // preset so opening the drawer afterwards shows the same rows.
+    // Keep the selected time-range preset params in sync so opening the
+    // drawer afterwards shows the same rows.
     const store = useMorfStore.getState();
-    if (
-      store.presets.selectedPresetId === 'multi-time-range-concat' ||
-      store.presets.selectedPresetId === multiRangePreset?.id
-    ) {
+    const selected = store.presets.presets.find((entry) => entry.id === store.presets.selectedPresetId);
+    if (isTimeRangeSyncTarget(selected) || selected?.id === multiRangePreset?.id) {
       store.setPresetParam('mode', params.mode);
       store.setPresetParam('ranges', params.rangesJson);
     }
@@ -337,20 +313,7 @@ export function PromptConsole(): React.JSX.Element {
 
         <button
           type="button"
-          onClick={() => openPresetEditor('create', {
-            version: 'morf-preset-v1',
-            id: `custom-${Date.now().toString(36)}`,
-            name: '',
-            description: '',
-            category: 'custom',
-            mode: 'per_file',
-            outputExt: 'mp4',
-            outputSuffix: '_custom',
-            argvTemplate: ['-i', '{{INPUT_0}}', '-c', 'copy', '{{OUTPUT}}'],
-            parameters: [],
-            kind: 'prompt',
-            promptTemplate: '',
-          })}
+          onClick={() => openPresetEditor('create', createEmptyCustomPresetDraft('prompt'))}
           className="rounded-full border border-dashed border-[var(--morf-border-strong)] px-2.5 py-0.5 text-[11px] text-[var(--morf-text-muted)] transition-colors hover:border-[var(--morf-accent)]/50 hover:text-[var(--morf-accent)]"
           title="新建自定义预设并打开预设库编辑器"
           data-testid="new-custom-preset-chip"

@@ -9,11 +9,12 @@ import {
   renderPromptTemplate,
 } from '../src/renderer/src/lib/format';
 import {
-  buildTimeRangePrompt,
-  defaultTimeRangeSegment,
   DEFAULT_TIME_RANGE_END_SECONDS,
   DEFAULT_TIME_RANGE_MODE,
   MAX_TIME_RANGE_SEGMENTS,
+  TimeRangeBuilder,
+  buildTimeRangePrompt,
+  defaultTimeRangeSegment,
   nextTimeRangeSegment,
   parseTimeRangeModeParam,
   parseTimeRangesParam,
@@ -26,8 +27,7 @@ import {
   timeRangeWarnings,
   validateTimeRangeSegments,
   validateTimeRangeState,
-} from '../src/renderer/src/lib/time-range';
-import { TimeRangeBuilder } from '../src/renderer/src/components/TimeRangeBuilder';
+} from '../src/renderer/src/presets';
 import type { PresetTemplate } from '../src/shared/channels';
 
 describe('H:M:S range helpers', () => {

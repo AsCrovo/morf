@@ -21,10 +21,10 @@ import type {
   JobSpec,
   MediaProbeSummary,
   OutputNamingMode,
-  PresetTemplate,
 } from '../../../shared/channels';
 
 import { RISK_LABEL, RISK_TONE, formatArgvPreview, parseArgvLine } from '../lib/format';
+import { createPresetDraftFromPlan } from '../presets';
 import {
   OUTPUT_NAMING_LABEL,
   OUTPUT_NAMING_OPTIONS,
@@ -351,23 +351,7 @@ export function PlanReviewCard(): React.JSX.Element | null {
 
   const onOpenSavePresetEditor = (): void => {
     if (!presetSourceJob) return;
-    const template: PresetTemplate = {
-      version: 'morf-preset-v1',
-      id: `custom-${Date.now().toString(36)}`,
-      name: presetSourceJob.title || '自定义预设',
-      description: plan.summary || presetSourceJob.explanation || presetSourceJob.title,
-      category: 'custom',
-      mode: plan.mode,
-      outputExt: presetSourceJob.outputExt,
-      outputSuffix: '_custom',
-      argvTemplate:
-        presetSourceJob.argv.length > 0
-          ? presetSourceJob.argv
-          : ['-i', '{{INPUT_0}}', '-c', 'copy', '{{OUTPUT}}'],
-      parameters: [],
-      kind: 'command',
-    };
-    openPresetEditor('create', template);
+    openPresetEditor('create', createPresetDraftFromPlan(plan, presetSourceJob));
   };
 
   return (
