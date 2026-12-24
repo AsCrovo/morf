@@ -21,7 +21,7 @@ use morf_core::guard::{
 use morf_core::media_scanner::expand_media_paths;
 use morf_core::planner::{create_provider, generate_plan, LlmClient};
 use morf_core::preset_store::{PresetMutation, PresetStore};
-use morf_core::presets::{render_preset, render_preset_prompt};
+use morf_core::presets::{render_preset_prompt, render_preset_with_durations};
 use morf_core::probe::{detect_hardware_capabilities, probe_media};
 use morf_core::runner::queue::{JobQueue, JobQueueOptions, QueuedJobInput};
 use morf_core::schema::{
@@ -295,6 +295,11 @@ pub struct PresetRenderInput {
     pub param_values: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     pub conflict_policy: Option<ConflictPolicy>,
+    /// Optional probed durations (seconds) per input path, used by duration-
+    /// dependent presets (e.g. multi-range `remove` mode). Missing entries mean
+    /// "unknown duration" and keep the last segment open-ended to EOF.
+    #[serde(default)]
+    pub durations_sec: Option<Vec<Option<f64>>>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -905,7 +910,23 @@ impl MorfService {
             return IpcResult::err("PRESET_RENDER_FAILED", "At least one input file is required.");
         };
         let _output_dir = self.resolve_output_dir(first_input, input.output_dir.as_deref());
-        let jobs = match render_preset(&preset, &resolved_inputs, &input.param_values) {
+        let durations: Vec<Option<f64>> = resolved_inputs
+            .iter()
+            .enumerate()
+            .map(|(index, _)| {
+                input
+                    .durations_sec
+                    .as_ref()
+                    .and_then(|entries| entries.get(index).copied().flatten())
+                    .filter(|value| value.is_finite() && *value > 0.0)
+            })
+            .collect();
+        let jobs = match render_preset_with_durations(
+            &preset,
+            &resolved_inputs,
+            &input.param_values,
+            &durations,
+        ) {
             Ok(jobs) => jobs,
             Err(message) => return IpcResult::err("PRESET_RENDER_FAILED", message),
         };
@@ -922,6 +943,12 @@ impl MorfService {
         if preset.category == "concat" {
             warnings.push(
                 "无损拼接要求所有输入片段具有相同的编码参数与封装格式。".to_string(),
+            );
+        }
+        if jobs.iter().any(|job| job.depends_on.len() >= 2) {
+            warnings.push(
+                "无损拼接要求所有片段具有相同的编码参数与封装格式；临时片段会在拼接完成后自动清理。"
+                    .to_string(),
             );
         }
         if jobs.iter().any(|job| matches!(job.risk_level, RiskLevel::Destructive)) {
@@ -1784,6 +1811,7 @@ mod tests {
             output_dir: None,
             param_values: BTreeMap::new(),
             conflict_policy: None,
+            durations_sec: None,
         });
         let plan = plan_result.into_result().unwrap();
         assert_eq!(plan.jobs.len(), 1);
@@ -1801,6 +1829,7 @@ mod tests {
             output_dir: None,
             param_values: BTreeMap::new(),
             conflict_policy: None,
+            durations_sec: None,
         });
         assert_eq!(result.into_result().unwrap_err().code, "PRESET_NOT_FOUND");
     }
@@ -1809,10 +1838,11 @@ mod tests {
     fn builtin_preset_ids_are_listed() {
         let service = service();
         let ids = service.presets_builtin_ids().into_result().unwrap().ids;
-        assert_eq!(ids.len(), 11);
+        assert_eq!(ids.len(), 12);
         assert!(ids.contains(&"editing-mp4-h264".to_string()));
         assert!(ids.contains(&"remove-time-range".to_string()));
         assert!(ids.contains(&"lossless-trim".to_string()));
+        assert!(ids.contains(&"multi-time-range-concat".to_string()));
     }
 
     #[test]
@@ -1828,6 +1858,7 @@ mod tests {
                 output_dir: None,
                 param_values: params,
                 conflict_policy: None,
+                durations_sec: None,
             })
             .into_result()
             .unwrap();
@@ -1837,6 +1868,136 @@ mod tests {
             .iter()
             .any(|arg| arg == "把 00:01:10-00:01:20 的部分删去，其余部分拼接起来，优先不重编码无损导出"));
         assert!(plan.summary.contains("自然语言指令预设"));
+    }
+
+    #[test]
+    fn multi_range_preset_renders_keep_chain_and_remove_chain_with_durations() {
+        let service = service();
+        let mut keep_params = BTreeMap::new();
+        keep_params.insert("mode".to_string(), serde_json::json!("keep"));
+        keep_params.insert(
+            "ranges".to_string(),
+            serde_json::json!([
+                { "start": "00:00:00", "end": "00:00:10" },
+                { "start": "00:00:20", "end": "00:00:30" }
+            ]),
+        );
+        let keep_plan = service
+            .render_preset_plan(PresetRenderInput {
+                preset_id: "multi-time-range-concat".to_string(),
+                input_paths: vec!["C:\\media\\clip.mp4".to_string()],
+                output_dir: None,
+                param_values: keep_params,
+                conflict_policy: None,
+                durations_sec: None,
+            })
+            .into_result()
+            .unwrap();
+        assert_eq!(keep_plan.jobs.len(), 3);
+        assert!(keep_plan.jobs[0].intermediate && keep_plan.jobs[1].intermediate);
+        assert!(!keep_plan.jobs[2].intermediate);
+        assert_eq!(keep_plan.jobs[2].depends_on.len(), 2);
+        assert!(keep_plan.summary.contains("保留/删除多个指定区间并拼接"));
+        assert!(keep_plan
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("临时片段")));
+
+        // remove mode with a known duration: removing 10-20 yields [0,10] + [20,EOF].
+        let mut remove_params = BTreeMap::new();
+        remove_params.insert("mode".to_string(), serde_json::json!("remove"));
+        remove_params.insert(
+            "ranges".to_string(),
+            serde_json::json!([{ "start": "00:00:10", "end": "00:00:20" }]),
+        );
+        let remove_plan = service
+            .render_preset_plan(PresetRenderInput {
+                preset_id: "multi-time-range-concat".to_string(),
+                input_paths: vec!["C:\\media\\clip.mp4".to_string()],
+                output_dir: None,
+                param_values: remove_params.clone(),
+                conflict_policy: None,
+                durations_sec: Some(vec![Some(60.0)]),
+            })
+            .into_result()
+            .unwrap();
+        assert_eq!(remove_plan.jobs.len(), 3);
+        assert_eq!(remove_plan.jobs[0].argv[1], "00:00:00");
+        assert_eq!(remove_plan.jobs[0].argv[3], "00:00:10");
+        assert_eq!(remove_plan.jobs[1].argv[1], "00:00:20");
+        assert!(!remove_plan.jobs[1].argv.contains(&"-to".to_string()));
+        assert_eq!(remove_plan.jobs[2].depends_on.len(), 2);
+
+        // Without durations, remove mode still keeps the last segment open-ended.
+        let unknown_duration = service
+            .render_preset_plan(PresetRenderInput {
+                preset_id: "multi-time-range-concat".to_string(),
+                input_paths: vec!["C:\\media\\clip.mp4".to_string()],
+                output_dir: None,
+                param_values: remove_params.clone(),
+                conflict_policy: None,
+                durations_sec: None,
+            })
+            .into_result()
+            .unwrap();
+        assert_eq!(unknown_duration.jobs.len(), 3);
+
+        // Removing the whole duration returns a clear Chinese error.
+        let mut cover_all = BTreeMap::new();
+        cover_all.insert("mode".to_string(), serde_json::json!("remove"));
+        cover_all.insert(
+            "ranges".to_string(),
+            serde_json::json!([{ "start": "00:00:00", "end": "00:01:00" }]),
+        );
+        let error = service
+            .render_preset_plan(PresetRenderInput {
+                preset_id: "multi-time-range-concat".to_string(),
+                input_paths: vec!["C:\\media\\clip.mp4".to_string()],
+                output_dir: None,
+                param_values: cover_all,
+                conflict_policy: None,
+                durations_sec: Some(vec![Some(60.0)]),
+            })
+            .into_result()
+            .unwrap_err();
+        assert_eq!(error.code, "PRESET_RENDER_FAILED");
+        assert_eq!(error.message, "删除区间覆盖了整个视频时长，没有剩余片段可拼接");
+    }
+
+    #[test]
+    fn multi_range_preset_renders_isolated_per_file_chains() {
+        let service = service();
+        let mut params = BTreeMap::new();
+        params.insert("mode".to_string(), serde_json::json!("keep"));
+        params.insert(
+            "ranges".to_string(),
+            serde_json::json!("00:00:00-00:00:10;00:00:20-00:00:30"),
+        );
+        let plan = service
+            .render_preset_plan(PresetRenderInput {
+                preset_id: "multi-time-range-concat".to_string(),
+                input_paths: vec![
+                    "C:\\media\\one.mp4".to_string(),
+                    "C:\\media\\two.mp4".to_string(),
+                ],
+                output_dir: None,
+                param_values: params,
+                conflict_policy: None,
+                durations_sec: None,
+            })
+            .into_result()
+            .unwrap();
+        assert_eq!(plan.jobs.len(), 6);
+        let mut ids: Vec<String> = plan.jobs.iter().map(|job| job.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 6);
+        let concat0 = plan.jobs.iter().find(|job| job.id == "multi-time-range-concat-0-concat").unwrap();
+        let concat1 = plan.jobs.iter().find(|job| job.id == "multi-time-range-concat-1-concat").unwrap();
+        assert!(concat0.argv.iter().all(|arg| !arg.contains("multi-time-range-concat-1")));
+        assert!(concat1.argv.iter().all(|arg| !arg.contains("multi-time-range-concat-0")));
+        assert_eq!(concat0.output_file_name, "one_edited.mp4");
+        assert_eq!(concat1.output_file_name, "two_edited.mp4");
     }
 
     #[test]

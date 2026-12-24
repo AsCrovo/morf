@@ -21,7 +21,7 @@ crates/morf-core/      Headless Rust engine (no Tauri / UI dependencies)
 - **`planner`** — LLM provider clients (OpenAI-compatible, Ollama, Anthropic, Gemini), the media-engineering system prompt, robust JSON extraction, schema validation, and one automatic correction retry.
 - **`repair`** — Cleans FFmpeg stderr noise and asks an LLM for a corrected argv, re-validated through the guard.
 - **`runner`** — Zero-shell FFmpeg process execution with hidden console windows on Windows, `-progress pipe:1` parsing (chunk-safe, indeterminate durations), output verification, and a bounded-concurrency job queue (1..4) with pause / resume / cancel / retry / dispose and bounded auto-repair.
-- **`presets` / `preset_store`** — Ten portable built-in presets (`morf-preset-v1`), parameter rendering, JSON export / import, and a store merged with user presets.
+- **`presets` / `preset_store`** — Twelve portable built-in presets (`morf-preset-v1`), parameter rendering, JSON export / import, and a store merged with user presets.
 - **`config_store`** — Persistent `config.json` with corrupt-file backup and recovery.
 - **`secret_store`** — API keys stored only in the OS credential store (`keyring`, service `dev.morf.desktop`); masked previews only ever reach the UI.
 - **`media_scanner`** — Recursive media directory expansion (depth cap 5, whitelist, dedupe).

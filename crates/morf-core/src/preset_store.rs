@@ -333,20 +333,21 @@ mod tests {
     fn lists_builtins_first_and_saves_custom() {
         let dir = temp_dir("save");
         let store = PresetStore::new(&dir);
-        assert_eq!(store.list().len(), 11);
+        assert_eq!(store.list().len(), 12);
         assert!(store.is_builtin("editing-mp4-h264"));
         assert!(store.is_builtin("remove-time-range"));
+        assert!(store.is_builtin("multi-time-range-concat"));
 
         match store.save(sample_custom("custom-mine")) {
             PresetMutation::Ok(presets) => {
-                assert_eq!(presets.len(), 12);
+                assert_eq!(presets.len(), 13);
                 assert_eq!(presets.last().unwrap().id, "custom-mine");
             }
             other => panic!("unexpected {other:?}"),
         }
         // Persisted across instances.
         let reloaded = PresetStore::new(&dir);
-        assert_eq!(reloaded.list().len(), 12);
+        assert_eq!(reloaded.list().len(), 13);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -387,7 +388,7 @@ mod tests {
         assert_eq!(outcome.imported_count, 1);
         let stored = store.get_by_id("custom-a").unwrap();
         assert_eq!(stored.name, "Updated name");
-        assert_eq!(store.list().len(), 12);
+        assert_eq!(store.list().len(), 13);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -398,7 +399,7 @@ mod tests {
         std::fs::write(dir.join(PRESETS_FILE_NAME), "not json").unwrap();
         let store = PresetStore::new(&dir);
         // Builtins still list cleanly, custom list is empty and a backup exists.
-        assert_eq!(store.list().len(), 11);
+        assert_eq!(store.list().len(), 12);
         let backups = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(|entry| entry.ok())
@@ -429,12 +430,12 @@ mod tests {
             PresetMutation::Ok(presets) => presets,
             other => panic!("unexpected {other:?}"),
         };
-        assert_eq!(state.len(), 12);
+        assert_eq!(state.len(), 13);
         match store.save(command.clone()) {
             PresetMutation::Ok(presets) => state = presets,
             other => panic!("unexpected {other:?}"),
         }
-        assert_eq!(state.len(), 13);
+        assert_eq!(state.len(), 14);
         assert_eq!(store.get_by_id("custom-prompt-1").unwrap().effective_kind(), PresetKind::Prompt);
 
         // Update by id keeps position and replaces content.
@@ -461,7 +462,7 @@ mod tests {
         let reloaded = PresetStore::new(&dir);
         let exported = reloaded.export_json(None).unwrap();
         let imported = crate::presets::import_presets_json(&exported).unwrap();
-        assert_eq!(imported.len(), 13);
+        assert_eq!(imported.len(), 14);
         let imported_prompt = imported.iter().find(|p| p.id == "custom-prompt-1").unwrap();
         assert_eq!(imported_prompt.effective_kind(), PresetKind::Prompt);
         assert_eq!(imported_prompt.prompt_template.as_deref(), Some("把视频压缩到 {{target}}"));
@@ -474,25 +475,25 @@ mod tests {
         let other_store = PresetStore::new(&other_dir);
         let outcome = other_store.import_json(&exported).unwrap();
         assert_eq!(outcome.imported_count, 2);
-        assert_eq!(other_store.list().len(), 13);
+        assert_eq!(other_store.list().len(), 14);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&other_dir);
 
         // Delete custom presets (returns remaining list); builtins survive.
         match store.remove("custom-prompt-1") {
             PresetMutation::Ok(presets) => {
-                assert_eq!(presets.len(), 12);
+                assert_eq!(presets.len(), 13);
                 assert!(presets.iter().all(|p| p.id != "custom-prompt-1"));
             }
             other => panic!("unexpected {other:?}"),
         }
         match store.remove("custom-cmd-1") {
             PresetMutation::Ok(presets) => {
-                assert_eq!(presets.len(), 11);
+                assert_eq!(presets.len(), 12);
             }
             other => panic!("unexpected {other:?}"),
         }
-        assert_eq!(PresetStore::new(&dir).list().len(), 11);
+        assert_eq!(PresetStore::new(&dir).list().len(), 12);
     }
 
     #[test]
@@ -508,7 +509,7 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
-        assert_eq!(store.list().len(), 11);
+        assert_eq!(store.list().len(), 12);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

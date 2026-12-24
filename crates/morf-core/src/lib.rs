@@ -11,6 +11,7 @@ pub mod config_store;
 pub mod env;
 pub mod guard;
 pub mod media_scanner;
+pub mod multi_range;
 pub mod naming;
 pub mod planner;
 pub mod preset_store;

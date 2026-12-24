@@ -180,8 +180,12 @@ export interface RepairProposal {
 
 export type PresetParameterType = 'string' | 'number' | 'select';
 
-/** How a preset is consumed: deterministic FFmpeg argv template vs natural-language prompt. */
-export type PresetKind = 'command' | 'prompt';
+/**
+ * How a preset is consumed: deterministic FFmpeg argv template (`command`),
+ * natural-language prompt (`prompt`), or deterministic multi-range keep/remove
+ * + concat plan driven by the `mode` + `ranges` parameters (`multi-range`).
+ */
+export type PresetKind = 'command' | 'prompt' | 'multi-range';
 
 export interface PresetParameter {
   key: string;
@@ -516,6 +520,12 @@ export interface PresetRenderInput {
   outputDir?: string;
   paramValues?: Record<string, string | number>;
   conflictPolicy?: ConflictPolicy;
+  /**
+   * Optional probed durations (seconds) per input path, used by duration-
+   * dependent presets (multi-range `remove` mode). `null` entries mean the
+   * duration is unknown and the trailing segment stays open-ended to EOF.
+   */
+  durationsSec?: (number | null)[];
 }
 
 /* -------------------------------------------------------------------------- */

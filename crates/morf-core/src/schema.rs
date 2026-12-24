@@ -402,14 +402,18 @@ pub const PRESET_VERSION: &str = "morf-preset-v1";
 
 /// How a preset is consumed: `command` presets render a deterministic FFmpeg
 /// argv template; `prompt` presets expand into a natural-language instruction
-/// for the AI planner. Defaults to `Command` when omitted so existing
-/// `morf-preset-v1` JSON stays 100% compatible.
+/// for the AI planner; `multi-range` presets expand the `mode` + `ranges`
+/// parameters into a deterministic chained trim/concat plan (and can also be
+/// rendered as a natural-language prompt). Defaults to `Command` when omitted
+/// so existing `morf-preset-v1` JSON stays 100% compatible.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum PresetKind {
     #[default]
     Command,
     Prompt,
+    #[serde(rename = "multi-range")]
+    MultiRange,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

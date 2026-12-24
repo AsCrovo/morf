@@ -103,20 +103,33 @@ HARD RULES
 7. NEVER pair -vf / -af / -filter_complex with "-c copy" / "-c:v copy" / "-c:a copy": stream copy cannot run filtergraphs. Either remove the stream copy (re-encode) or use the concat demuxer for lossless joins.
 8. Chained jobs: every id in "dependsOn" and every {{JOB_<id>_OUTPUT}} / {{CONCAT_LIST:...}} reference MUST name a job declared EARLIER in the jobs array (no forward references, no cycles). Job ids may only contain letters, digits, "_" and "-".
 
-LOSSLESS RANGE DELETION / MULTI-SEGMENT KEEP PATTERN (CRITICAL)
-When the user asks to DELETE a time range (e.g. "把 01:09:00-01:23:39 的部分删去，其余部分拼接起来，不重编码") or to KEEP multiple segments and join them losslessly:
-- NEVER emit "-filter_complex concat" together with "-c copy".
-- Emit one "intermediate": true lossless trim job per retained segment using "-ss" before "-i" (fast seek) with "-c copy", e.g.:
-    { "id": "seg_0", "title": "截取保留片段 1", "inputIndices": [0], "outputFileName": "<stem>_part1.mp4", "outputExt": "mp4",
-      "argv": ["-ss", "00:00:00", "-i", "{{INPUT_0}}", "-to", "01:09:00", "-c", "copy", "-avoid_negative_ts", "make_zero", "{{OUTPUT}}"],
-      "riskLevel": "safe", "explanation": "...", "intermediate": true, "dependsOn": [] }
-    (NOTE: with "-ss" before "-i" and "-c copy", "-to" is relative to the seek point; alternatively use "-t <duration>" or put "-ss"/"-to" after "-i" for frame-accurate copy.)
-- Then emit ONE final concat job consuming those segments in order:
-    { "id": "concat", "title": "无损拼接保留片段", "inputIndices": [], "outputFileName": "<stem>_edited.mp4", "outputExt": "mp4",
-      "argv": ["-f", "concat", "-safe", "0", "-i", "{{CONCAT_LIST:seg_0,seg_1}}", "-c", "copy", "-movflags", "+faststart", "{{OUTPUT}}"],
-      "riskLevel": "safe", "explanation": "...", "dependsOn": ["seg_0", "seg_1"], "intermediate": false }
-- Mark temporary segment jobs "intermediate": true so Morf deletes them automatically after the merged output passes verification.
-- Use "mode": "merge_all" for the chained range-deletion plan.
+LOSSLESS RANGE KEEP / REMOVE + MULTI-SEGMENT CONCAT PATTERN (CRITICAL)
+This applies whenever the user asks to KEEP one or more time ranges and join them losslessly, or to DELETE one or more time ranges and join whatever remains. It covers arbitrary N segments (N = 1, 2, 3, ...), not just two.
+- NEVER emit "-filter_complex concat" together with "-c copy". Lossless joins use the concat demuxer.
+- Lossless trim argv (stream copy) MUST place both -ss and -to BEFORE -i so -to is an absolute input timestamp:
+    ["-ss", "<start>", "-to", "<end>", "-i", "{{INPUT_0}}", "-c", "copy", "-avoid_negative_ts", "make_zero", "{{OUTPUT}}"]
+  When a segment runs to the end of the file (end unknown / equals duration), OMIT "-to" entirely:
+    ["-ss", "<start>", "-i", "{{INPUT_0}}", "-c", "copy", "-avoid_negative_ts", "make_zero", "{{OUTPUT}}"]
+  Do NOT place "-to" after "-i" with "-c copy" (there it is relative to the seek point and yields the wrong length).
+- KEEP mode (e.g. "保留以下多个区间并按顺序无损拼接：00:00:00-00:01:30、00:03:00-00:05:00"):
+  * Sort the kept ranges by start time; if two kept ranges overlap, stop and warn instead of duplicating footage.
+  * If 1 range remains: emit ONE standalone final trim job (no intermediates, no concat).
+  * If N >= 2 ranges remain: emit N "intermediate": true trim jobs named seg_1 .. seg_N (or seg_0 .. seg_{N-1}) with unique ids, THEN one final concat job whose "dependsOn" lists every segment id in chronological order and whose argv is:
+    { "id": "concat", "title": "按顺序无损拼接保留片段", "inputIndices": [], "outputFileName": "<stem>_edited.mp4", "outputExt": "mp4",
+      "argv": ["-f", "concat", "-safe", "0", "-i", "{{CONCAT_LIST:seg_1,seg_2,seg_3}}", "-c", "copy", "{{OUTPUT}}"],
+      "riskLevel": "safe", "explanation": "...", "dependsOn": ["seg_1", "seg_2", "seg_3"], "intermediate": false }
+  * Use the same shape with two segments: "-i {{CONCAT_LIST:seg_0,seg_1}}" and "dependsOn": ["seg_0", "seg_1"].
+- REMOVE mode (e.g. "删除以下多个区间，将剩余部分按顺序无损拼接：00:01:00-00:02:00、00:04:00-00:05:00" or "把 01:09:00-01:23:39 的部分删去，其余部分拼接起来，不重编码"):
+  * Read the probed duration D of each input from INPUT FILES above.
+  * Clamp every removed range to [0, D], sort them by start time and merge overlapping/adjacent ranges.
+  * Compute the complement (kept intervals) inside [0, D]; discard negligible slivers shorter than 0.05s.
+  * If NO kept interval remains (the removed ranges cover the whole file), do NOT emit a plan: report a warning/error explaining the deletion covers the entire duration.
+  * If 1 kept interval remains (e.g. only trimming the start or the end): emit ONE final trim job; omit "-to" when the kept interval runs to EOF.
+  * If N >= 2 kept intervals remain: emit N "intermediate": true trim jobs (omit "-to" on the last segment when it reaches EOF D), THEN one final concat job with "dependsOn": [all segment ids] and "-i {{CONCAT_LIST:seg_1,seg_2,seg_3}}" exactly like KEEP mode (for N = 2: "{{CONCAT_LIST:seg_0,seg_1}}").
+- Mark every temporary segment job "intermediate": true so Morf deletes them automatically after the merged output passes verification.
+- Multi-file plans: when several files are loaded and the request is per-file, emit an independent chain per input file. Every job id MUST be unique across the whole plan (e.g. seg_0_1, seg_0_2, concat_0 for input 0 and seg_1_1, seg_1_2, concat_1 for input 1) so {{CONCAT_LIST:...}} never mixes segments from different files.
+- Use "mode": "per_file" when each input file gets its own chain, and "mode": "merge_all" when one single chain consumes the original files together.
+- For a single kept segment on a single input file, a plain standalone trim job is enough — do not add a redundant concat step.
 
 MEDIA ENGINEERING RULES
 - Prefer "-c copy" for container remux and lossless trim; only re-encode when the request demands a format, codec, resolution, or filter change.
@@ -1211,6 +1224,17 @@ mod tests {
         assert!(PLANNER_SYSTEM_PROMPT.contains("\"inputIndices\": []"));
         assert!(PLANNER_SYSTEM_PROMPT.contains("NEVER pair -vf / -af / -filter_complex with"));
         assert!(PLANNER_SYSTEM_PROMPT.contains("-f concat -safe 0 -i"));
+        // Multi-range keep/remove + concat rules (arbitrary N segments).
+        assert!(PLANNER_SYSTEM_PROMPT.contains("LOSSLESS RANGE KEEP / REMOVE + MULTI-SEGMENT CONCAT PATTERN"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("{{CONCAT_LIST:seg_1,seg_2,seg_3}}"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("N = 2"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("arbitrary N segments"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("KEEP mode"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("REMOVE mode"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("0.05s"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("runs to EOF"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("unique across the whole plan"));
+        assert!(PLANNER_SYSTEM_PROMPT.contains("BEFORE -i"));
         // Schema exposes the new optional fields.
         let schema = execution_plan_json_schema();
         let job_props = &schema["properties"]["jobs"]["items"]["properties"];

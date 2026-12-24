@@ -6,28 +6,65 @@ import {
   buildTimeRangePrompt,
   defaultTimeRangeSegment,
   DEFAULT_TIME_RANGE_MODE,
+  MAX_TIME_RANGE_SEGMENTS,
+  nextTimeRangeSegment,
   segmentEndSeconds,
   segmentEndText,
   segmentFromSeconds,
+  segmentRangeText,
   segmentStartSeconds,
   segmentStartText,
-  validateTimeRangeSegments,
+  serializeTimeRangesParam,
+  validateTimeRangeState,
   type TimeRangeMode,
+  type TimeRangeParam,
   type TimeRangeSegment,
 } from '../lib/time-range';
 import { useMorfStore } from '../store/useMorfStore';
 
-export type { TimeRangeMode, TimeRangeSegment };
+export type { TimeRangeMode, TimeRangeParam, TimeRangeSegment };
+
+export interface TimeRangeOfflineParams {
+  mode: TimeRangeMode;
+  ranges: TimeRangeParam[];
+  /** `start-end;start-end` text accepted by the Rust `ranges` parameter parser. */
+  rangesText: string;
+  /** JSON array string accepted by the Rust `ranges` parameter parser. */
+  rangesJson: string;
+  prompt: string;
+}
+
+export interface TimeRangeFillParams {
+  mode: TimeRangeMode;
+  ranges: TimeRangeParam[];
+  rangesText: string;
+  rangesJson: string;
+  prompt: string;
+}
 
 export interface TimeRangeBuilderProps {
   /** Initial mode when mounted. */
   initialMode?: TimeRangeMode;
+  /** Optional initial rows (e.g. restored from preset params). */
+  initialSegments?: TimeRangeSegment[];
   /** Known media duration in seconds (shows reference hint + 设为片尾). */
   durationSec?: number | null;
-  /** Optional handler for `直接离线生成方案` (lossless-trim single segment keep). */
-  onRenderOffline?: (params: { start: string; end: string }) => void | Promise<void>;
+  /**
+   * Handler for the deterministic offline plan button. `capability` limits
+   * when the button is enabled: `single-keep` only supports 1 kept segment
+   * (lossless-trim command preset); `multi` supports both modes and any number
+   * of rows (multi-range preset).
+   */
+  onRenderOffline?: (params: TimeRangeOfflineParams) => void | Promise<void>;
+  offlineCapability?: 'single-keep' | 'multi';
+  /** Label for the offline render button. */
+  offlineLabel?: string;
+  /** Label for the primary fill-prompt button (defaults to `一键填入输入框`). */
+  fillLabel?: string;
+  /** Optional custom labels for the keep/remove segmented toggle. */
+  modeLabels?: { keep: string; remove: string };
   /** Called after `一键填入输入框` writes the prompt (before focus). */
-  onFilled?: () => void;
+  onFilled?: (params: TimeRangeFillParams) => void;
   /** Optional close handler when rendered as an inline panel inside PromptConsole. */
   onClose?: () => void;
 }
@@ -115,8 +152,13 @@ function HmsField({ label, hours, minutes, seconds, onChange, testId }: HmsField
 
 export function TimeRangeBuilder({
   initialMode = DEFAULT_TIME_RANGE_MODE,
+  initialSegments,
   durationSec = null,
   onRenderOffline,
+  offlineCapability = 'multi',
+  offlineLabel,
+  fillLabel,
+  modeLabels,
   onFilled,
   onClose,
 }: TimeRangeBuilderProps): React.JSX.Element {
@@ -125,9 +167,18 @@ export function TimeRangeBuilder({
   const pushNotice = useMorfStore((state) => state.pushNotice);
 
   const [mode, setMode] = useState<TimeRangeMode>(initialMode);
-  const [segments, setSegments] = useState<TimeRangeSegment[]>(() => [defaultTimeRangeSegment(durationSec)]);
+  const [segments, setSegments] = useState<TimeRangeSegment[]>(() =>
+    initialSegments && initialSegments.length > 0
+      ? initialSegments
+      : [defaultTimeRangeSegment(durationSec)],
+  );
 
-  const validationError = useMemo(() => validateTimeRangeSegments(segments), [segments]);
+  const validation = useMemo(
+    () => validateTimeRangeState(mode, segments, durationSec),
+    [mode, segments, durationSec],
+  );
+  const validationError = validation.error;
+  const warnings = validation.warnings;
   const prompt = useMemo(() => buildTimeRangePrompt(mode, segments), [mode, segments]);
   const valid = validationError === null;
 
@@ -137,11 +188,9 @@ export function TimeRangeBuilder({
 
   const addSegment = (): void => {
     setSegments((prev) => {
-      const last = prev[prev.length - 1] ?? defaultTimeRangeSegment(durationSec);
-      const lastEnd = segmentEndSeconds(last);
-      const nextStart = Math.min(lastEnd + 60, 99 * 3600 + 59 * 60 + 59);
-      const nextEnd = Math.max(nextStart + 60, nextStart + 60);
-      return [...prev, segmentFromSeconds(nextStart, nextEnd)];
+      if (prev.length >= MAX_TIME_RANGE_SEGMENTS) return prev;
+      const last = prev[prev.length - 1];
+      return [...prev, nextTimeRangeSegment(last, durationSec)];
     });
   };
 
@@ -164,7 +213,17 @@ export function TimeRangeBuilder({
       return;
     }
     setUserPrompt(prompt);
-    onFilled?.();
+    const ranges: TimeRangeParam[] = segments.map((segment) => ({
+      start: segmentStartText(segment),
+      end: segmentEndText(segment),
+    }));
+    onFilled?.({
+      mode,
+      ranges,
+      rangesText: ranges.map((range) => `${range.start}-${range.end}`).join(';'),
+      rangesJson: serializeTimeRangesParam(segments),
+      prompt,
+    });
     // Wait one frame so the textarea (potentially re-mounted) receives focus.
     if (typeof window !== 'undefined') {
       window.requestAnimationFrame(() => requestPromptFocus());
@@ -174,14 +233,39 @@ export function TimeRangeBuilder({
     pushNotice('info', '已将时间区间指令填入输入框。');
   };
 
+  const canRenderOffline = (() => {
+    if (!onRenderOffline || !valid) return false;
+    if (offlineCapability === 'single-keep') {
+      return mode === 'keep' && segments.length === 1;
+    }
+    return true;
+  })();
+
   const onOffline = (): void => {
-    if (!valid || !onRenderOffline) return;
-    const only = segments[0];
-    if (!only) return;
-    void onRenderOffline({ start: segmentStartText(only), end: segmentEndText(only) });
+    if (!canRenderOffline || !onRenderOffline) return;
+    const ranges: TimeRangeParam[] = segments.map((segment) => ({
+      start: segmentStartText(segment),
+      end: segmentEndText(segment),
+    }));
+    const rangesText = ranges.map((range) => `${range.start}-${range.end}`).join(';');
+    void onRenderOffline({
+      mode,
+      ranges,
+      rangesText,
+      rangesJson: serializeTimeRangesParam(segments),
+      prompt,
+    });
   };
 
-  const canRenderOffline = Boolean(onRenderOffline) && mode === 'keep' && segments.length === 1 && valid;
+  const offlineButtonLabel =
+    offlineLabel ?? (offlineCapability === 'single-keep' ? '直接离线生成方案' : '生成方案');
+  const offlineButtonTitle = canRenderOffline
+    ? offlineCapability === 'single-keep'
+      ? '直接用无损裁剪预设离线生成方案'
+      : '直接按当前模式与区间离线生成无损裁剪/拼接方案（无需 AI）'
+    : offlineCapability === 'single-keep'
+      ? '仅支持单段「保留指定区间」时直接离线生成方案'
+      : validationError ?? '请先修正时间区间';
 
   return (
     <div
@@ -199,25 +283,27 @@ export function TimeRangeBuilder({
             type="button"
             onClick={() => setMode('keep')}
             aria-pressed={mode === 'keep'}
+            data-testid="time-range-mode-keep"
             className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
               mode === 'keep'
                 ? 'bg-[var(--morf-accent)] text-[var(--morf-accent-contrast)] shadow-xs'
                 : 'text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
             }`}
           >
-            保留指定区间
+            {modeLabels?.keep ?? '保留指定区间'}
           </button>
           <button
             type="button"
             onClick={() => setMode('remove')}
             aria-pressed={mode === 'remove'}
+            data-testid="time-range-mode-remove"
             className={`rounded px-2.5 py-0.5 font-medium transition-colors ${
               mode === 'remove'
                 ? 'bg-[var(--morf-danger-solid)] text-white shadow-xs'
                 : 'text-[var(--morf-text-muted)] hover:text-[var(--morf-text-secondary)]'
             }`}
           >
-            删除指定区间
+            {modeLabels?.remove ?? '删除指定区间'}
           </button>
         </div>
 
@@ -242,12 +328,16 @@ export function TimeRangeBuilder({
         </div>
       </div>
 
-      {/* Segment rows */}
-      <div className="space-y-1.5">
+      {/* Segment rows (scrollable when many rows are added) */}
+      <div
+        className={`space-y-1.5 ${segments.length > 2 ? 'morf-scroll max-h-[172px] overflow-y-auto pr-0.5' : ''}`}
+        data-testid="time-range-rows"
+      >
         {segments.map((segment, index) => (
           <div
             key={index}
             className="flex flex-col gap-1.5 rounded-md border border-[var(--morf-border)]/80 bg-[var(--morf-surface-recessed)] px-2.5 py-1.5 @[640px]:flex-row @[640px]:items-center @[640px]:justify-between"
+            data-testid={`segment-${index}`}
           >
             <div className="flex items-center justify-between gap-1.5 @[640px]:shrink-0">
               <span className="flex items-center gap-1 text-[10.5px] font-medium text-[var(--morf-text-secondary)]">
@@ -272,6 +362,7 @@ export function TimeRangeBuilder({
                     className="rounded p-0.5 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)]"
                     aria-label={`移除区间 ${index + 1}`}
                     title="移除该区间"
+                    data-testid={`segment-${index}-remove`}
                   >
                     <Trash2 size={11.5} aria-hidden />
                   </button>
@@ -316,6 +407,7 @@ export function TimeRangeBuilder({
                   className="rounded p-0.5 text-[var(--morf-text-muted)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-danger)]"
                   aria-label={`移除区间 ${index + 1}`}
                   title="移除该区间"
+                  data-testid={`segment-${index}-remove-wide`}
                 >
                   <Trash2 size={11.5} aria-hidden />
                 </button>
@@ -325,20 +417,37 @@ export function TimeRangeBuilder({
         ))}
       </div>
 
-      {/* Live validation warning */}
+      {/* Live validation error */}
       {validationError ? (
         <p
           role="alert"
+          data-testid="time-range-error"
           className="rounded-md border border-[var(--morf-danger)]/40 bg-[var(--morf-danger)]/12 px-2.5 py-1 text-[11px] font-medium text-[var(--morf-danger)]"
         >
           {validationError}
         </p>
       ) : null}
 
+      {/* Non-blocking duration warnings */}
+      {warnings.length > 0 ? (
+        <ul
+          data-testid="time-range-warnings"
+          className="space-y-0.5 rounded-md border border-[var(--morf-warning)]/35 bg-[var(--morf-warning)]/10 px-2.5 py-1 text-[10.5px] font-medium leading-snug text-[var(--morf-warning)]"
+        >
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
+      ) : null}
+
       {/* Live Chinese instruction preview */}
       <div className="flex flex-col gap-0.5 rounded-md border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1 @[640px]:flex-row @[640px]:items-center @[640px]:gap-2">
         <span className="shrink-0 text-[10px] tracking-wide text-[var(--morf-text-muted)]">指令预览</span>
-        <p className="min-w-0 font-mono text-[11px] leading-snug break-words text-[var(--morf-text-secondary)] @[640px]:truncate" title={prompt}>
+        <p
+          data-testid="time-range-prompt-preview"
+          className="min-w-0 font-mono text-[11px] leading-snug break-words text-[var(--morf-text-secondary)] @[640px]:truncate"
+          title={prompt}
+        >
           {prompt}
         </p>
       </div>
@@ -349,30 +458,30 @@ export function TimeRangeBuilder({
           type="button"
           onClick={onFillPrompt}
           disabled={!valid}
+          data-testid="time-range-fill-prompt"
           className="flex items-center gap-1.5 rounded-lg bg-[var(--morf-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--morf-accent-contrast)] shadow-xs transition-colors hover:bg-[var(--morf-accent-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Wand2 size={12.5} aria-hidden />
-          一键填入输入框
+          {fillLabel ?? '一键填入输入框'}
         </button>
         {onRenderOffline ? (
           <button
             type="button"
             onClick={onOffline}
             disabled={!canRenderOffline}
+            data-testid="time-range-offline"
             className="flex items-center gap-1.5 rounded-lg border border-[var(--morf-border)] bg-[var(--morf-surface)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--morf-text-secondary)] transition-colors hover:bg-[var(--morf-surface-hover)] hover:text-[var(--morf-text)] disabled:cursor-not-allowed disabled:opacity-40"
-            title={
-              canRenderOffline
-                ? '直接用无损裁剪预设离线生成方案'
-                : '仅支持单段「保留指定区间」时直接离线生成方案'
-            }
+            title={offlineButtonTitle}
           >
-            直接离线生成方案
+            {offlineButtonLabel}
           </button>
         ) : null}
         <button
           type="button"
           onClick={addSegment}
-          className="ml-auto flex items-center gap-1 rounded-md border border-dashed border-[var(--morf-border-strong)] px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:border-[var(--morf-accent)]/60 hover:bg-[var(--morf-accent-soft)]/50 hover:text-[var(--morf-accent)]"
+          disabled={segments.length >= MAX_TIME_RANGE_SEGMENTS}
+          data-testid="time-range-add"
+          className="ml-auto flex items-center gap-1 rounded-md border border-dashed border-[var(--morf-border-strong)] px-2 py-1 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:border-[var(--morf-accent)]/60 hover:bg-[var(--morf-accent-soft)]/50 hover:text-[var(--morf-accent)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Plus size={11} aria-hidden />
           添加区间
@@ -391,4 +500,12 @@ export function parseTimeToSegment(value: string): { h: number; m: number; s: nu
     m: Math.min(59, Math.floor((whole % 3600) / 60)),
     s: Math.min(59, whole % 60),
   };
+}
+
+/** Parse a single `HH:MM:SS` range text into a segment row (null when invalid). */
+export function segmentFromRangeText(start: string, end: string): TimeRangeSegment | null {
+  const startSeconds = parseHmsToSeconds(start);
+  const endSeconds = parseHmsToSeconds(end);
+  if (startSeconds === null || endSeconds === null) return null;
+  return segmentFromSeconds(startSeconds, endSeconds);
 }

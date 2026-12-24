@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::multi_range::{build_multi_range_jobs, build_multi_range_prompt, MULTI_RANGE_PRESET_ID};
 use crate::schema::{
     ConflictPolicy, JobSpec, PlanMode, PresetKind, PresetParameter, PresetParameterType,
     PresetTemplate, RiskLevel, PRESET_VERSION,
@@ -59,9 +60,11 @@ fn args(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
 }
 
-/// Eleven portable built-in presets (`morf-preset-v1`). Every argvTemplate uses
+/// Twelve portable built-in presets (`morf-preset-v1`). Every argvTemplate uses
 /// only `{{INPUT_n}}`, `{{OUTPUT}}`, and `{{param}}` placeholders; prompt
-/// presets (`kind: Prompt`) expand into a natural-language AI instruction.
+/// presets (`kind: Prompt`) expand into a natural-language AI instruction;
+/// multi-range presets (`kind: MultiRange`) expand `mode` + `ranges` into a
+/// deterministic chained trim/concat plan (or a natural-language prompt).
 pub fn builtin_presets() -> Vec<PresetTemplate> {
     vec![
         PresetTemplate {
@@ -330,6 +333,27 @@ pub fn builtin_presets() -> Vec<PresetTemplate> {
             kind: None,
             prompt_template: None,
         },
+        PresetTemplate {
+            version: PRESET_VERSION.to_string(),
+            id: MULTI_RANGE_PRESET_ID.to_string(),
+            name: "保留/删除多个指定区间并拼接".to_string(),
+            description: "支持一次填写多个时间区间：保留这些区间并按时间顺序无损拼接，或删除这些区间后把剩余部分无损拼接导出；区间之间重叠会自动提示，多个文件时逐文件独立生成片段链。".to_string(),
+            category: "trim".to_string(),
+            mode: PlanMode::PerFile,
+            output_ext: "mp4".to_string(),
+            output_suffix: Some("_edited".to_string()),
+            argv_template: vec![],
+            parameters: vec![
+                param_select("mode", "处理方式（keep=保留区间，remove=删除区间）", "keep", &["keep", "remove"]),
+                param_string(
+                    "ranges",
+                    "时间区间列表（JSON 数组，例如 [{\"start\":\"00:00:00\",\"end\":\"00:01:30\"}]）",
+                    "[{\"start\":\"00:00:00\",\"end\":\"00:00:10\"}]",
+                ),
+            ],
+            kind: Some(PresetKind::MultiRange),
+            prompt_template: Some("保留视频 {{ranges}} 中的区间，优先不重编码无损导出".to_string()),
+        },
     ]
 }
 
@@ -451,6 +475,17 @@ pub fn validate_preset(preset: &PresetTemplate) -> Result<(), String> {
                 return Err("prompt preset promptTemplate must not be empty".to_string());
             }
         }
+        PresetKind::MultiRange => {
+            if preset.output_ext.trim().is_empty() {
+                return Err("preset outputExt must not be empty".to_string());
+            }
+            let keys: Vec<&str> = preset.parameters.iter().map(|p| p.key.as_str()).collect();
+            if !keys.contains(&"mode") || !keys.contains(&"ranges") {
+                return Err(
+                    "multi-range preset must declare the \"mode\" and \"ranges\" parameters".to_string(),
+                );
+            }
+        }
         PresetKind::Command => {
             if preset.output_ext.trim().is_empty() {
                 return Err("preset outputExt must not be empty".to_string());
@@ -493,11 +528,19 @@ fn resolve_params(
 /// Render a `kind: Prompt` preset into a natural-language instruction by
 /// interpolating `{{param}}` slots. Unknown params are preserved verbatim
 /// (matching argv templates) unless `strict` is requested via `render_preset`.
+///
+/// `kind: MultiRange` presets render the same deterministic multi-range
+/// Chinese phrasing used by the `TimeRangeBuilder` UI (single range → existing
+/// clean phrasing; multiple ranges → `保留以下多个区间并按顺序无损拼接：…`).
 pub fn render_preset_prompt(
     preset: &PresetTemplate,
     param_values: &BTreeMap<String, serde_json::Value>,
 ) -> Result<String, String> {
     validate_preset(preset)?;
+    if preset.effective_kind() == PresetKind::MultiRange {
+        let params = resolve_params(preset, param_values);
+        return build_multi_range_prompt(&params);
+    }
     if preset.effective_kind() != PresetKind::Prompt {
         return Err(format!(
             "Preset \"{}\" is a command preset and has no promptTemplate.",
@@ -532,6 +575,21 @@ pub fn render_preset(
     input_paths: &[String],
     param_values: &BTreeMap<String, serde_json::Value>,
 ) -> Result<Vec<JobSpec>, String> {
+    render_preset_with_durations(preset, input_paths, param_values, &[])
+}
+
+/// Like [`render_preset`] but accepts per-input media durations (seconds) for
+/// presets whose plan depends on the probed duration (`remove` mode computes
+/// the complement of the removed ranges inside `[0, duration]`).
+///
+/// `durations_sec` is indexed by input position; missing entries (or `None`)
+/// mean the duration is unknown and the last kept interval stays open-ended.
+pub fn render_preset_with_durations(
+    preset: &PresetTemplate,
+    input_paths: &[String],
+    param_values: &BTreeMap<String, serde_json::Value>,
+    durations_sec: &[Option<f64>],
+) -> Result<Vec<JobSpec>, String> {
     validate_preset(preset)?;
     if preset.effective_kind() == PresetKind::Prompt {
         return Err(format!(
@@ -549,6 +607,32 @@ pub fn render_preset(
     let params = resolve_params(preset, param_values);
 
     let mut missing: Vec<String> = Vec::new();
+    if preset.effective_kind() == PresetKind::MultiRange {
+        let rendered_ext = render_arg_with_params(&preset.output_ext, &params, &mut missing)
+            .trim_start_matches('.')
+            .to_string();
+        let rendered_suffix = render_arg_with_params(
+            preset.output_suffix.as_deref().unwrap_or(""),
+            &params,
+            &mut missing,
+        );
+        if !missing.is_empty() {
+            missing.sort();
+            return Err(format!(
+                "Preset \"{}\" is missing values for parameter(s): {}.",
+                preset.id,
+                missing.join(", ")
+            ));
+        }
+        return build_multi_range_jobs(
+            preset,
+            input_paths,
+            &params,
+            &rendered_ext,
+            &rendered_suffix,
+            durations_sec,
+        );
+    }
     let base_argv: Vec<String> = preset
         .argv_template
         .iter()
@@ -623,7 +707,28 @@ pub async fn render_and_guard_preset(
     param_values: &BTreeMap<String, serde_json::Value>,
     conflict_policy: Option<ConflictPolicy>,
 ) -> Result<Vec<crate::guard::GuardedJob>, String> {
-    let jobs = render_preset(preset, input_paths, param_values)?;
+    render_and_guard_preset_with_durations(
+        preset,
+        input_paths,
+        output_dir,
+        param_values,
+        conflict_policy,
+        &[],
+    )
+    .await
+}
+
+/// Like [`render_and_guard_preset`] but accepts per-input durations for
+/// duration-dependent presets (`remove` mode).
+pub async fn render_and_guard_preset_with_durations(
+    preset: &PresetTemplate,
+    input_paths: &[String],
+    output_dir: &Path,
+    param_values: &BTreeMap<String, serde_json::Value>,
+    conflict_policy: Option<ConflictPolicy>,
+    durations_sec: &[Option<f64>],
+) -> Result<Vec<crate::guard::GuardedJob>, String> {
+    let jobs = render_preset_with_durations(preset, input_paths, param_values, durations_sec)?;
     let options = crate::guard::GuardOptions {
         conflict_policy,
         allow_network_protocols: false,
@@ -679,13 +784,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn has_exactly_eleven_unique_builtin_presets() {
+    fn has_exactly_twelve_unique_builtin_presets() {
         let presets = builtin_presets();
-        assert_eq!(presets.len(), 11);
+        assert_eq!(presets.len(), 12);
         let mut ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 11);
+        assert_eq!(ids.len(), 12);
         for preset in &presets {
             assert_eq!(preset.version, PRESET_VERSION);
             validate_preset(preset).unwrap();
@@ -698,7 +803,7 @@ mod tests {
             text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
         }
         let presets = builtin_presets();
-        assert_eq!(presets.len(), 11);
+        assert_eq!(presets.len(), 12);
         for preset in &presets {
             validate_preset(preset).unwrap();
             assert!(
@@ -731,6 +836,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn multi_range_builtin_preset_is_localized_and_declares_mode_and_ranges() {
+        let presets = builtin_presets();
+        let multi = presets
+            .iter()
+            .find(|p| p.id == crate::multi_range::MULTI_RANGE_PRESET_ID)
+            .expect("multi-range preset must exist");
+        assert_eq!(multi.name, "保留/删除多个指定区间并拼接");
+        assert_eq!(multi.effective_kind(), PresetKind::MultiRange);
+        assert_eq!(multi.category, "trim");
+        assert_eq!(multi.mode, PlanMode::PerFile);
+        assert_eq!(multi.output_ext, "mp4");
+        assert_eq!(multi.output_suffix.as_deref(), Some("_edited"));
+        assert!(multi.argv_template.is_empty());
+        let keys: Vec<&str> = multi.parameters.iter().map(|p| p.key.as_str()).collect();
+        assert_eq!(keys, vec!["mode", "ranges"]);
+        assert_eq!(multi.parameters[0].default_value, serde_json::json!("keep"));
+        assert_eq!(
+            multi.parameters[1].default_value,
+            serde_json::json!("[{\"start\":\"00:00:00\",\"end\":\"00:00:10\"}]")
+        );
+        // Defaults render the keep-mode single-range prompt.
+        assert_eq!(
+            render_preset_prompt(multi, &BTreeMap::new()).unwrap(),
+            "保留视频 00:00:00 到 00:00:10 之间的片段，优先不重编码无损导出"
+        );
+        // Prompt presets still reject argv rendering; command presets reject prompts.
+        assert!(render_preset(multi, &["a.mp4".to_string()], &BTreeMap::new()).is_ok());
+        let remove = presets.iter().find(|p| p.id == "remove-time-range").unwrap();
+        assert!(render_preset(remove, &["a.mp4".to_string()], &BTreeMap::new()).is_err());
     }
 
     #[test]

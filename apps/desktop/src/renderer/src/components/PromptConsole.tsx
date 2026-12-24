@@ -4,8 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PresetTemplate } from '../../../shared/channels';
 
 import { renderPromptTemplate } from '../lib/format';
+import { defaultTimeRangeSegment } from '../lib/time-range';
 import { useMorfStore } from '../store/useMorfStore';
-import { TimeRangeBuilder } from './TimeRangeBuilder';
+import { TimeRangeBuilder, type TimeRangeFillParams } from './TimeRangeBuilder';
 
 interface ScenarioChip {
   label: string;
@@ -51,6 +52,8 @@ export function PromptConsole(): React.JSX.Element {
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [rangeOpen, setRangeOpen] = useState(false);
+  const [rangeMode, setRangeMode] = useState<'keep' | 'remove'>('keep');
+  const [rangeSession, setRangeSession] = useState(0);
   const canSubmit = userPrompt.trim().length > 0 && fileCount > 0 && !isPlanning;
 
   const useHw = config?.useHardwareAccel ?? true;
@@ -69,9 +72,26 @@ export function PromptConsole(): React.JSX.Element {
 
   // User-created natural-language prompt presets become quick chips.
   const promptPresets: PresetTemplate[] = useMemo(
-    () => presets.filter((preset) => preset.kind === 'prompt' && !preset.id.startsWith('remove-time-range')),
+    () =>
+      presets.filter(
+        (preset) =>
+          preset.kind === 'prompt' &&
+          !preset.id.startsWith('remove-time-range') &&
+          !preset.id.startsWith('multi-time-range'),
+      ),
     [presets],
   );
+
+  // The deterministic multi-range preset is also offered as a quick chip so the
+  // builder opens in keep mode with 1 default row (00:00:00–00:00:10).
+  const multiRangePreset = useMemo(
+    () => presets.find((preset) => preset.id === 'multi-time-range-concat') ?? null,
+    [presets],
+  );
+
+  // Keep the builder's default row in sync with the loaded media duration
+  // until the user edits it (initialSegments is read once on mount, so the
+  // panel is keyed by the mode + default row).
 
   // Focus the textarea whenever a caller requests it (TimeRangeBuilder fill,
   // presets drawer fill, …).
@@ -98,6 +118,26 @@ export function PromptConsole(): React.JSX.Element {
     if (template.trim().length === 0) return;
     setUserPrompt(renderPromptTemplate(template, preset, {}));
     requestPromptFocus();
+  };
+
+  const openRangeBuilder = (nextMode: 'keep' | 'remove' = 'keep'): void => {
+    setRangeMode(nextMode);
+    setRangeOpen(true);
+    setRangeSession((value) => value + 1);
+  };
+
+  const onRangeFilled = (params: TimeRangeFillParams): void => {
+    setRangeOpen(false);
+    // Keep the multi-range preset params in sync when it is the selected
+    // preset so opening the drawer afterwards shows the same rows.
+    const store = useMorfStore.getState();
+    if (
+      store.presets.selectedPresetId === 'multi-time-range-concat' ||
+      store.presets.selectedPresetId === multiRangePreset?.id
+    ) {
+      store.setPresetParam('mode', params.mode);
+      store.setPresetParam('ranges', params.rangesJson);
+    }
   };
 
   return (
@@ -248,19 +288,39 @@ export function PromptConsole(): React.JSX.Element {
         {/* Interactive H:M:S range builder trigger (replaces static trim chip) */}
         <button
           type="button"
-          onClick={() => setRangeOpen((open) => !open)}
+          onClick={() => {
+            if (rangeOpen) {
+              setRangeOpen(false);
+            } else {
+              openRangeBuilder('keep');
+            }
+          }}
           aria-expanded={rangeOpen}
           className={`flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
             rangeOpen
               ? 'border-[var(--morf-accent)] bg-[var(--morf-accent-soft)] text-[var(--morf-accent)]'
               : 'border-[var(--morf-accent)]/40 bg-[var(--morf-surface-raised)] text-[var(--morf-accent)] hover:bg-[var(--morf-accent-soft)]'
           }`}
-          title="使用 H:M:S 数值输入面板设置保留 / 删除区间"
+          title="使用 H:M:S 数值输入面板设置保留 / 删除区间（支持多个区间）"
           data-testid="time-range-chip"
         >
           <Scissors size={11} aria-hidden />
           <span>保留/删除指定区间</span>
         </button>
+
+        {/* Deterministic multi-range preset quick chip */}
+        {multiRangePreset ? (
+          <button
+            type="button"
+            onClick={() => openRangeBuilder('keep')}
+            title={multiRangePreset.description || '一次填写多个保留 / 删除区间并无损拼接'}
+            className="flex max-w-[200px] items-center gap-1 truncate rounded-full border border-[var(--morf-border)] bg-[var(--morf-surface-raised)] px-2.5 py-0.5 text-[11px] text-[var(--morf-text-secondary)] transition-colors hover:border-[var(--morf-accent)]/50 hover:bg-[var(--morf-accent-soft)] hover:text-[var(--morf-accent)]"
+            data-testid="multi-range-preset-chip"
+          >
+            <Scissors size={11} aria-hidden />
+            <span className="truncate">{multiRangePreset.name}</span>
+          </button>
+        ) : null}
 
         {/* User-created prompt presets as quick chips */}
         {promptPresets.map((preset) => (
@@ -308,8 +368,11 @@ export function PromptConsole(): React.JSX.Element {
       {/* Inline TimeRangeBuilder panel (defaults to keep mode + 00:00:00 start) */}
       {rangeOpen ? (
         <TimeRangeBuilder
+          key={`${rangeMode}-${rangeSession}-${durationSec ?? 'unknown'}`}
+          initialMode={rangeMode}
+          initialSegments={[defaultTimeRangeSegment(durationSec)]}
           durationSec={durationSec}
-          onFilled={() => setRangeOpen(false)}
+          onFilled={onRangeFilled}
           onClose={() => setRangeOpen(false)}
         />
       ) : null}

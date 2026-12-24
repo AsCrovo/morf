@@ -29,6 +29,12 @@ import {
   parseArgvLine,
   renderPromptTemplate,
 } from '../lib/format';
+import {
+  defaultTimeRangeSegment,
+  parseTimeRangeModeParam,
+  parseTimeRangesParam,
+  type TimeRangeMode,
+} from '../lib/time-range';
 import { useMorfStore } from '../store/useMorfStore';
 import { TimeRangeBuilder } from './TimeRangeBuilder';
 
@@ -340,6 +346,33 @@ export function PresetsDrawer(): React.JSX.Element | null {
   const onConfirmDelete = async (id: string): Promise<void> => {
     const ok = await deletePreset(id);
     if (ok) setConfirmDeleteId(null);
+  };
+
+  // Deterministic multi-range preset: persist the TimeRangeBuilder state into
+  // the preset params and either render the chained plan offline or fill the
+  // natural-language prompt into PromptConsole.
+  const onMultiRangeRender = async (params: {
+    mode: TimeRangeMode;
+    rangesJson: string;
+  }): Promise<void> => {
+    const store = useMorfStore.getState();
+    store.setPresetParam('mode', params.mode);
+    store.setPresetParam('ranges', params.rangesJson);
+    await useMorfStore.getState().renderSelectedPreset();
+  };
+
+  const onMultiRangeFill = (params: {
+    mode: TimeRangeMode;
+    rangesJson: string;
+    prompt: string;
+  }): void => {
+    const store = useMorfStore.getState();
+    store.setPresetParam('mode', params.mode);
+    store.setPresetParam('ranges', params.rangesJson);
+    store.setUserPrompt(params.prompt);
+    useMorfStore.setState((s) => ({
+      ui: { ...s.ui, presetsOpen: false, promptFocusRequest: s.ui.promptFocusRequest + 1 },
+    }));
   };
 
   const draftValid = (() => {
@@ -832,8 +865,14 @@ export function PresetsDrawer(): React.JSX.Element | null {
 
             {/* Selected preset detail / parameter editor */}
             {selected ? (() => {
-              const isTimeRangePreset = selected.id === 'lossless-trim' || selected.id === 'remove-time-range';
+              const isMultiRangePreset =
+                selected.kind === 'multi-range' || selected.id === 'multi-time-range-concat';
+              const isTimeRangePreset =
+                isMultiRangePreset || selected.id === 'lossless-trim' || selected.id === 'remove-time-range';
               const isSelectedBuiltin = builtinIds.includes(selected.id);
+              const multiRangeMode = parseTimeRangeModeParam(paramValues['mode'] ?? 'keep');
+              const multiRangeSegments =
+                parseTimeRangesParam(paramValues['ranges']) ?? [defaultTimeRangeSegment(durationSec)];
               return (
                 <div
                   className={`morf-scroll shrink-0 overflow-y-auto border-t border-[var(--morf-border)] bg-[var(--morf-surface-raised)] text-xs ${
@@ -856,6 +895,10 @@ export function PresetsDrawer(): React.JSX.Element | null {
                         <span className="rounded border border-[var(--morf-cyan)]/40 bg-[var(--morf-cyan)]/10 px-1.5 py-0.2 text-[10px] font-medium text-[var(--morf-cyan)]">
                           自然语言指令
                         </span>
+                      ) : selected.kind === 'multi-range' ? (
+                        <span className="rounded border border-[var(--morf-accent)]/40 bg-[var(--morf-accent-soft)] px-1.5 py-0.2 text-[10px] font-medium text-[var(--morf-accent)]">
+                          多区间拼接
+                        </span>
                       ) : (
                         <span className="font-mono text-[10.5px] text-[var(--morf-text-muted)]">
                           .{selected.outputExt}
@@ -875,18 +918,39 @@ export function PresetsDrawer(): React.JSX.Element | null {
                       </p>
                     </div>
                   ) : null}
+                  {isMultiRangePreset ? (
+                    <p className="rounded-md border border-[var(--morf-accent)]/25 bg-[var(--morf-accent-soft)]/40 px-2.5 py-1 text-[10.5px] leading-relaxed text-[var(--morf-text-secondary)]">
+                      填写一个或多个区间后，点击「生成方案」会离线直接生成无损裁剪 / 拼接任务链（无需 AI）；点击「填入指令台」则把中文指令填入指令台，可继续补充 AI 自定义要求。
+                    </p>
+                  ) : null}
 
                   {/* Interactive H:M:S builder for trim-related presets */}
-                  {isTimeRangePreset ? (
+                  {isMultiRangePreset ? (
+                    <TimeRangeBuilder
+                      key={selected.id}
+                      initialMode={multiRangeMode}
+                      initialSegments={multiRangeSegments}
+                      durationSec={durationSec}
+                      offlineCapability="multi"
+                      offlineLabel="生成方案"
+                      fillLabel="填入指令台"
+                      modeLabels={{ keep: '保留区间', remove: '删除区间' }}
+                      onRenderOffline={onMultiRangeRender}
+                      onFilled={onMultiRangeFill}
+                    />
+                  ) : isTimeRangePreset ? (
                     <TimeRangeBuilder
                       key={selected.id}
                       initialMode={selected.id === 'remove-time-range' ? 'remove' : 'keep'}
                       durationSec={durationSec}
+                      offlineCapability="single-keep"
                       {...(selected.id === 'lossless-trim'
                         ? {
-                            onRenderOffline: async ({ start, end }: { start: string; end: string }) => {
-                              setPresetParam('start', start);
-                              setPresetParam('end', end);
+                            onRenderOffline: async ({ ranges }: { ranges: { start: string; end: string }[] }) => {
+                              const only = ranges[0];
+                              if (!only) return;
+                              setPresetParam('start', only.start);
+                              setPresetParam('end', only.end);
                               await useMorfStore.getState().renderSelectedPreset();
                             },
                           }

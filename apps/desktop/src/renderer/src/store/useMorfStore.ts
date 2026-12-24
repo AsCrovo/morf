@@ -18,6 +18,12 @@ import { withConfigDefaults } from '../../../shared/channels';
 import { getMorfApi } from '../bridge/tauri-api';
 import { renderPromptTemplate } from '../lib/format';
 import { isActiveQueueState, shouldScheduleAutoClear } from '../lib/queue-auto-clear';
+import {
+  buildTimeRangePrompt,
+  defaultTimeRangeSegment,
+  parseTimeRangeModeParam,
+  parseTimeRangesParam,
+} from '../lib/time-range';
 
 export type NoticeTone = 'info' | 'success' | 'warning' | 'error';
 
@@ -1180,10 +1186,18 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     }
     set((s) => ({ prompt: { ...s.prompt, isPlanning: true, planError: null } }));
     try {
+      // Duration-dependent presets (multi-range `remove` mode) need the probed
+      // duration per input file, in the same order as `inputPaths`.
+      const durationsSec = state.media.files.map((file) =>
+        file.durationSec !== null && Number.isFinite(file.durationSec) && file.durationSec > 0
+          ? file.durationSec
+          : null,
+      );
       const result = await api().presets.render({
         presetId,
         inputPaths,
         paramValues: state.presets.paramValues,
+        durationsSec,
         ...(state.prompt.conflictPolicy !== null ? { conflictPolicy: state.prompt.conflictPolicy } : {}),
       });
       if (!result.ok) {
@@ -1206,6 +1220,18 @@ export const useMorfStore = create<MorfStoreState>((set, get) => ({
     if (!presetId) return;
     const preset = state.presets.presets.find((entry) => entry.id === presetId);
     if (!preset) return;
+    if (preset.kind === 'multi-range') {
+      // Deterministic multi-range preset: build the same Chinese phrasing the
+      // TimeRangeBuilder uses from the stored `mode` + `ranges` params.
+      const mode = parseTimeRangeModeParam(state.presets.paramValues['mode'] ?? 'keep');
+      const segments =
+        parseTimeRangesParam(state.presets.paramValues['ranges']) ?? [defaultTimeRangeSegment()];
+      get().setUserPrompt(buildTimeRangePrompt(mode, segments));
+      set((s) => ({
+        ui: { ...s.ui, presetsOpen: false, promptFocusRequest: s.ui.promptFocusRequest + 1 },
+      }));
+      return;
+    }
     const template = preset.promptTemplate ?? '';
     if (template.trim().length === 0) {
       get().pushNotice('warning', '该预设没有可填入的自然语言指令模板。');
